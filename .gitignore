@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Tool caches
+.pytest_cache/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Tool output: run reports, local Spark, code graph
+.faultline/
+spark-warehouse/
+metastore_db/
+derby.log
+graphify-out/
+
+# Machine-local
+.claude/settings.local.json
+.claude/worktrees/
+.env
+.DS_Store
