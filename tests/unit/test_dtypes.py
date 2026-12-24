@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import polars as pl
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -91,11 +93,24 @@ def test_fit_values_rounds_to_float32_as_the_column_did() -> None:
     assert fitted.equals(pl.Series([0.1], dtype=pl.Float32))
 
 
-def test_fit_values_in_a_decimal() -> None:
-    fitted = fit_values([0.1, 0.15], pl.Decimal(10, 1))
+@pytest.mark.parametrize(
+    ("values", "dtype", "kept"),
+    [
+        ([0.1, 0.15], pl.Decimal(10, 1), ["0.1"]),
+        # Polars 1.30 turns the float 1.15 into 1.14.
+        ([1.15, 4.35, 0.29, -0.29, 7], pl.Decimal(10, 2), ["1.15", "4.35", "0.29", "-0.29", "7"]),
+        ([1234567.89], pl.Decimal(38, 2), ["1234567.89"]),
+        # Too large for the type, on which Polars raises.
+        ([1e9, 1e300, 10**12, 5e-324, 5.0], pl.Decimal(10, 2), ["5"]),
+        ([1e16], pl.Decimal(18, 2), []),
+    ],
+)
+def test_fit_values_in_a_decimal(values: list[Scalar], dtype: pl.DataType, kept: list[str]) -> None:
+    fitted = fit_values(values, dtype)
 
     assert fitted is not None
-    assert fitted.cast(pl.Float64).to_list() == [0.1]
+    assert fitted.dtype == dtype
+    assert fitted.to_list() == [Decimal(value) for value in kept]
 
 
 @pytest.mark.parametrize(

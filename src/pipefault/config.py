@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,15 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pipefault.assertions.baseline import MatchesBaseline
-from pipefault.assertions.builtins import NotNull, Unique
+from pipefault.assertions.builtins import (
+    AllowedValues,
+    ColumnExists,
+    NotNull,
+    NumericRange,
+    RowCount,
+    SchemaMatches,
+    Unique,
+)
 from pipefault.errors import ConfigError
 from pipefault.scenarios.batch import EmptyBatch, TruncatedBatch
 from pipefault.scenarios.distribution import CategoryShift, NumericShift
@@ -38,7 +47,17 @@ AnyScenario = Annotated[
     | TruncatedBatch,
     Field(discriminator="type"),
 ]
-AnyAssertion = Annotated[NotNull | Unique | MatchesBaseline, Field(discriminator="type")]
+AnyAssertion = Annotated[
+    NotNull
+    | Unique
+    | MatchesBaseline
+    | RowCount
+    | ColumnExists
+    | AllowedValues
+    | NumericRange
+    | SchemaMatches,
+    Field(discriminator="type"),
+]
 
 
 class _Section(BaseModel):
@@ -159,3 +178,10 @@ class _StrictLoader(yaml.SafeLoader):
                     )
                 seen.add(key.value)
         return super().construct_mapping(node, deep)
+
+
+_StrictLoader.add_implicit_resolver(  # PyYAML follows YAML 1.1, in which 1e-9 is text
+    "tag:yaml.org,2002:float",
+    re.compile(r"[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)[eE][-+]?[0-9]+$"),
+    list("-+.0123456789"),
+)
