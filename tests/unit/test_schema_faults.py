@@ -101,6 +101,22 @@ def test_cast_column_converts_the_type() -> None:
     assert injection.summary == "Converted column 'a' from Int64 to String"
 
 
+def test_cast_column_does_not_report_categories() -> None:
+    frame = pl.DataFrame({"a": ["SECRET-7"]}, schema={"a": pl.Enum(["SECRET-7"])})
+
+    injection = CastColumn(column="a", to="String").apply(frame, scenario_rng(1, "x"))
+
+    assert injection.summary == "Converted column 'a' from Enum to String"
+
+
+def test_cast_column_cuts_fractions_off_as_polars_does() -> None:
+    frame = pl.DataFrame({"a": [1.9, -1.9]})
+    scenario = CastColumn(column="a", to="Int64")
+    scenario.check_input(frame)
+
+    assert scenario.apply(frame, scenario_rng(1, "x")).frame["a"].to_list() == [1, -1]
+
+
 def test_cast_column_refuses_values_that_cannot_convert() -> None:
     with pytest.raises(ConfigError, match="1 value in column 'a'") as caught:
         CastColumn(column="a", to="Int64").check_input(pl.DataFrame({"a": ["1", "SECRET-7"]}))
@@ -132,10 +148,13 @@ def test_yaml_null_and_the_text_null_are_the_same(invalid: str | None) -> None:
     ("frame", "message"),
     [
         (pl.DataFrame({"a": [["SECRET-7"]]}), "cannot convert column 'a' from List to Int64"),
+        # Polars would convert the fields inside and leave a Struct.
+        (pl.DataFrame({"a": [{"x": 1}]}), "cannot convert column 'a' from Struct to Int64"),
+        (pl.DataFrame({"a": [{"x": "SECRET-7"}]}), "cannot convert column 'a' from Struct"),
         (pl.DataFrame({"a": [1]}), "column 'a' is already Int64"),
         (pl.DataFrame({"b": [1]}), "column 'a' is not in the input"),
     ],
-    ids=["unsupported", "same_type", "missing"],
+    ids=["list", "struct", "struct_text", "same_type", "missing"],
 )
 def test_cast_column_rejects(frame: pl.DataFrame, message: str) -> None:
     with pytest.raises(ConfigError, match=message) as caught:

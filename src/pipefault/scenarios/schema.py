@@ -82,7 +82,7 @@ class RenameColumn(Scenario):
 
 
 class CastColumn(Scenario):
-    """Convert a column to another type."""
+    """Convert a column to another type, as Polars does: 1.9 becomes 1 in a whole-number type."""
 
     type: Literal["cast_column"] = "cast_column"
     column: str
@@ -123,13 +123,14 @@ class CastColumn(Scenario):
         """Return the converted column and how many values became null."""
         series = frame[self.column]
         source = dtype_name(series.dtype)
+        refusal = f"cannot convert column '{self.column}' from {source} to {self.to}"
+        if series.dtype.is_nested():  # Polars would convert what is inside a Struct instead
+            raise ConfigError(refusal)
         try:
             converted = series.cast(DTYPES[self.to], strict=False)
         except pl.exceptions.PolarsError as error:
             # Polars' message quotes data, so it stays out of ours.
-            raise ConfigError(
-                f"cannot convert column '{self.column}' from {source} to {self.to}"
-            ) from error
+            raise ConfigError(refusal) from error
         return converted, converted.null_count() - series.null_count()
 
 

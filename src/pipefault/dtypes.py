@@ -65,9 +65,9 @@ def fit_values(values: Sequence[Scalar], dtype: pl.DataType) -> pl.Series | None
     """Return the values that ``dtype`` can hold exactly, as a series of that type.
 
     None means the type holds another kind of value altogether, such as numbers for text.
-    Types narrower than Float64 round fractions, just as they did for the column's own values.
+    Float32 rounds a float instead, just as it did for the column's own values.
     """
-    kinds = {_kind(value) for value in values}
+    kinds = {kind_of(value) for value in values}
     if kinds == {"text"} and isinstance(dtype, pl.String | pl.Categorical | pl.Enum):
         return pl.Series(values, dtype=pl.String).cast(dtype, strict=False).drop_nulls()
     if kinds == {"true/false"} and isinstance(dtype, pl.Boolean):
@@ -79,7 +79,8 @@ def fit_values(values: Sequence[Scalar], dtype: pl.DataType) -> pl.Series | None
     return None
 
 
-def _kind(value: Scalar) -> str:
+def kind_of(value: Scalar) -> str:
+    """Text, number or true/false. To Python, True is also the number 1."""
     if isinstance(value, str):
         return "text"
     return "true/false" if isinstance(value, bool) else "number"
