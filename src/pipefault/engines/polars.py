@@ -1,0 +1,25 @@
+"""Transformations that take and return ``polars.DataFrame``."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import polars as pl
+
+from pipefault.errors import BadReturnError
+
+
+class PolarsEngine:
+    name = "polars"
+
+    def to_native(self, frame: pl.DataFrame) -> pl.DataFrame:
+        # Cloning is cheap: Polars copies a column only when someone writes to it.
+        return frame.clone()
+
+    def to_polars(self, result: Any) -> pl.DataFrame:
+        if isinstance(result, pl.DataFrame):
+            return result
+        hint = " Call .collect() on it first." if isinstance(result, pl.LazyFrame) else ""
+        raise BadReturnError(
+            f"the transformation returned {type(result).__name__}, not polars.DataFrame.{hint}"
+        )
