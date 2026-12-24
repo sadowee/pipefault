@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Annotated, Literal
+from typing import Literal
 
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
-from pipefault.scenarios.base import Scenario
+from pipefault.scenarios.base import Names, Scenario
 
 Detail = int | float | list[str]
-Columns = Annotated[tuple[str, ...], Field(min_length=1)]
 
 
 @dataclass(frozen=True)
@@ -46,8 +45,8 @@ class Assertion(BaseModel):
 
     type: str
     blocking: bool = True
-    scenarios: Columns | None = None
-    exclude_scenarios: Columns | None = None
+    scenarios: Names | None = None
+    exclude_scenarios: Names | None = None
 
     @model_validator(mode="after")
     def _one_kind_of_scope(self) -> Assertion:
