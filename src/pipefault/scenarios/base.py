@@ -89,3 +89,5 @@ def require_columns(frame: pl.DataFrame, columns: Iterable[str]) -> None:
     for column in columns:
         if column not in frame.columns:
             raise ConfigError(f"column '{column}' is not in the input")
+        if column == "*" or (column.startswith("^") and column.endswith("$")):
+            raise ConfigError(f"Polars reads the column name '{column}' as a pattern; rename it")
