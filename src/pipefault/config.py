@@ -1,0 +1,135 @@
+"""The YAML configuration: its shape, and errors that say exactly where a mistake is."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from pipefault.assertions.baseline import MatchesBaseline
+from pipefault.assertions.builtins import NotNull, Unique
+from pipefault.errors import ConfigError
+from pipefault.scenarios.duplicates import DuplicateRows
+from pipefault.scenarios.null_spike import NullSpike
+
+# These unions are the registries: a new scenario or assertion is added here.
+AnyScenario = Annotated[DuplicateRows | NullSpike, Field(discriminator="type")]
+AnyAssertion = Annotated[NotNull | Unique | MatchesBaseline, Field(discriminator="type")]
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class PipelineConfig(_Section):
+    callable: str = Field(pattern=r"^\w+(\.\w+)*:\w+$")
+    engine: Literal["polars"] = "polars"
+    input: Path
+
+
+class RunConfig(_Section):
+    seed: int = Field(default=42, ge=0)
+    output_dir: Path = Path(".pipefault/runs")
+
+
+class Config(_Section):
+    version: Literal[1]
+    pipeline: PipelineConfig
+    run: RunConfig = RunConfig()
+    scenarios: tuple[AnyScenario, ...] = Field(min_length=1)
+    assertions: tuple[AnyAssertion, ...] = ()
+
+
+@dataclass(frozen=True)
+class LoadedConfig:
+    config: Config
+    base_dir: Path
+    """The config file's directory. Relative paths and imports start here."""
+
+
+def load_config(path: Path) -> LoadedConfig:
+    try:
+        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
+    except FileNotFoundError as error:
+        raise ConfigError(f"{path} does not exist") from error
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
+        raise ConfigError(f"cannot read {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must contain settings such as 'version' and 'pipeline'")
+    try:
+        config = Config.model_validate(data)
+    except ValidationError as error:
+        raise _as_config_error(error) from error
+    check_references(config)
+    return LoadedConfig(config, path.resolve().parent)
+
+
+def check_references(config: Config) -> None:
+    """Check what no single entry can check alone."""
+    ids: set[str] = set()
+    for i, scenario in enumerate(config.scenarios):
+        if scenario.id in ids:
+            raise ConfigError(
+                f"'{scenario.id}' is already used; give this scenario its own id",
+                f"scenarios[{i}].id",
+            )
+        ids.add(scenario.id)
+
+    for i, assertion in enumerate(config.assertions):
+        for setting in ("scenarios", "exclude_scenarios"):
+            for name in getattr(assertion, setting) or ():
+                if name not in ids:
+                    raise ConfigError(
+                        f"there is no scenario with id '{name}'", f"assertions[{i}].{setting}"
+                    )
+        if not any(assertion.applies_to(scenario) for scenario in config.scenarios):
+            raise ConfigError(
+                "this check does not apply to any scenario; set 'scenarios'", f"assertions[{i}]"
+            )
+
+    for i, scenario in enumerate(config.scenarios):
+        if scenario.expect == "contract" and not any(
+            assertion.applies_to(scenario) for assertion in config.assertions
+        ):
+            raise ConfigError(
+                "no assertion applies to this scenario, so it would check nothing",
+                f"scenarios[{i}]",
+            )
+
+
+def _as_config_error(error: ValidationError) -> ConfigError:
+    problems = [(_path(e["loc"]), e["msg"].removeprefix("Value error, ")) for e in error.errors()]
+    if len(problems) == 1:
+        path, message = problems[0]
+        return ConfigError(message, path)
+    return ConfigError("\n".join(f"{path}: {message}" for path, message in problems))
+
+
+def _path(loc: Sequence[int | str]) -> str:
+    """Turn ``("scenarios", 1, "null_spike", "fraction")`` into ``scenarios[1].fraction``."""
+    parts = list(loc)
+    if len(parts) > 2 and parts[0] in ("scenarios", "assertions"):
+        del parts[2]  # Pydantic adds the entry's type, which is not in the user's file.
+    path = ""
+    for part in parts:
+        path += f"[{part}]" if isinstance(part, int) else f".{part}" if path else part
+    return path
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """Safe YAML that refuses repeated keys instead of silently keeping the last."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[str] = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if key.value in seen:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, f"'{key.value}' appears twice", key.start_mark
+                    )
+                seen.add(key.value)
+        return super().construct_mapping(node, deep)

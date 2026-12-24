@@ -1,0 +1,337 @@
+"""Runs a suite and decides what each result means.
+
+Every status decision lives here. The central rule is who caused a problem: an exception
+from the user's transformation is a finding about their pipeline, and an exception from
+anything else is an error in the harness, which proves nothing about the pipeline.
+"""
+
+from __future__ import annotations
+
+import inspect
+import platform
+import secrets
+import time
+import traceback
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import polars as pl
+
+from pipefault import __version__
+from pipefault.assertions.base import Assertion, CheckOutcome
+from pipefault.assertions.baseline import MatchesBaseline
+from pipefault.config import Config, LoadedConfig
+from pipefault.engines import Engine, get_engine
+from pipefault.errors import BadReturnError, ConfigError
+from pipefault.loading import file_sha256, import_path, load_callable, load_frame
+from pipefault.models import (
+    AssertionResult,
+    BaselineResult,
+    InputInfo,
+    PipelineFailure,
+    RunInfo,
+    ScenarioResult,
+    Status,
+    SuiteReport,
+    SuiteStatus,
+)
+from pipefault.scenarios.base import Scenario, scenario_rng
+
+_NEVER_A_REJECTION = (BadReturnError, ImportError, MemoryError, RecursionError)
+_SEVERITY = (Status.ERROR, Status.FAILED, Status.WARNING, Status.PASSED, Status.SKIPPED)
+
+
+def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> SuiteReport:
+    """Run the baseline and every scenario. Raises ``ConfigError`` before anything runs."""
+    started, clock = datetime.now(UTC), time.perf_counter()
+    config, base_dir = loaded.config, loaded.base_dir
+    input_path = base_dir / config.pipeline.input
+    frame = load_frame(input_path)
+    sha256 = file_sha256(input_path)
+
+    with import_path(base_dir):
+        transform = load_callable(config.pipeline.callable)
+        _check_scenarios_fit(config, frame)
+        pipeline = _Pipeline(
+            transform, get_engine(config.pipeline.engine), base_dir, include_error_messages
+        )
+        baseline, clean_output = _run_baseline(pipeline, config.assertions, frame)
+        scenarios = [
+            _run_scenario(pipeline, scenario, config, frame, clean_output)
+            for scenario in config.scenarios
+            if clean_output is not None
+        ]
+
+    error = None
+    if not input_path.is_file() or file_sha256(input_path) != sha256:
+        error = "the input file changed during the run, so results cannot be trusted"
+    return SuiteReport(
+        run=RunInfo(
+            id=f"{started:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}",
+            started_at=started.isoformat(timespec="seconds"),
+            duration_seconds=round(time.perf_counter() - clock, 3),
+        ),
+        status=_suite_status(baseline, clean_output is not None, scenarios, error),
+        seed=config.run.seed,
+        callable=config.pipeline.callable,
+        engine=config.pipeline.engine,
+        input=InputInfo(
+            path=_shown_path(input_path, base_dir),
+            sha256=sha256,
+            rows=frame.height,
+            columns=frame.width,
+        ),
+        versions={
+            "pipefault": __version__,
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "polars": pl.__version__,
+        },
+        baseline=baseline,
+        scenarios=scenarios,
+        not_run=[] if clean_output is not None else [s.id for s in config.scenarios],
+        error=error,
+    )
+
+
+@dataclass(frozen=True)
+class _Pipeline:
+    """The user's transformation, with its failures caught and described."""
+
+    transform: Callable[..., Any]
+    engine: Engine
+    base_dir: Path
+    include_error_messages: bool
+
+    def run(self, frame: pl.DataFrame) -> pl.DataFrame | BaseException:
+        """Return the output, or whatever the user's code raised."""
+        native = self.engine.to_native(frame)
+        try:
+            # Converting is included because lazy engines run the user's code only then.
+            return self.engine.to_polars(self.transform(native))
+        except KeyboardInterrupt:
+            raise
+        except BaseException as error:  # sys.exit() and Polars panics are not Exceptions
+            return error
+
+    def describe(self, error: BaseException) -> PipelineFailure:
+        return PipelineFailure(
+            exception_type=type(error).__name__,
+            location=self._location(error),
+            message=str(error) if self.include_error_messages else None,
+        )
+
+    def _location(self, error: BaseException) -> str | None:
+        """Find the last line of the user's own code that led to the error."""
+        code = getattr(inspect.unwrap(self.transform), "__code__", None)
+        own_file = Path(code.co_filename).resolve() if code else None
+        for entry in reversed(traceback.extract_tb(error.__traceback__)):
+            file = Path(entry.filename).resolve()
+            in_project = file.is_relative_to(self.base_dir) and "site-packages" not in file.parts
+            if in_project or file == own_file:
+                return f"{_shown_path(file, self.base_dir)}:{entry.lineno}"
+        if code and own_file:  # a bad return raises in our code, so point at the function
+            return f"{_shown_path(own_file, self.base_dir)}:{code.co_firstlineno}"
+        return None
+
+
+def _check_scenarios_fit(config: Config, frame: pl.DataFrame) -> None:
+    for i, scenario in enumerate(config.scenarios):
+        try:
+            scenario.check_input(frame)
+        except ConfigError as error:
+            raise ConfigError(error.message, f"scenarios[{i}]") from error
+
+
+def _run_baseline(
+    pipeline: _Pipeline, assertions: Iterable[Assertion], frame: pl.DataFrame
+) -> tuple[BaselineResult, pl.DataFrame | None]:
+    """Run on clean input. The output is None if it cannot serve as a baseline."""
+
+    def crashed(error: BaseException, problem: str) -> tuple[BaselineResult, None]:
+        result = BaselineResult(
+            status=Status.FAILED,
+            rows_in=frame.height,
+            rows_out=None,
+            pipeline_failure=pipeline.describe(error),
+            problem=problem,
+        )
+        return result, None
+
+    output = pipeline.run(frame)
+    if isinstance(output, BaseException):
+        return crashed(output, "the transformation fails on clean input")
+
+    # Without a second run, a random transformation would be blamed on the first fault.
+    second = output
+    if any(isinstance(assertion, MatchesBaseline) for assertion in assertions):
+        rerun = pipeline.run(frame)
+        if isinstance(rerun, BaseException):
+            return crashed(rerun, "the transformation fails when run again on the same input")
+        second = rerun
+
+    # The baseline must satisfy every check, including those limited to some scenarios.
+    checks = [
+        _check(
+            assertion,
+            second,
+            output,
+            assertion.evaluate_baseline if isinstance(assertion, MatchesBaseline) else None,
+        )
+        for assertion in assertions
+    ]
+    status = _worst(check.status for check in checks)
+    usable = status not in (Status.FAILED, Status.ERROR)
+    result = BaselineResult(
+        status=status,
+        rows_in=frame.height,
+        rows_out=output.height,
+        assertions=checks,
+        problem=None if usable else "the pipeline does not honour its contract on clean input",
+    )
+    return result, output if usable else None
+
+
+def _run_scenario(
+    pipeline: _Pipeline,
+    scenario: Scenario,
+    config: Config,
+    frame: pl.DataFrame,
+    clean_output: pl.DataFrame,
+) -> ScenarioResult:
+    facts: dict[str, Any] = {
+        "id": scenario.id,
+        "type": scenario.type,
+        "expect": scenario.expect,
+        "settings": scenario.model_dump(
+            mode="json", exclude={"type", "id", "expect"}, exclude_none=True
+        ),
+        "rows_before": frame.height,
+    }
+    try:
+        injection = scenario.apply(frame, scenario_rng(config.run.seed, scenario.id))
+    except Exception as error:
+        return ScenarioResult(
+            **facts,
+            status=Status.ERROR,
+            reason=f"pipefault could not inject this fault ({type(error).__name__})",
+        )
+    facts |= {
+        "rows_after": injection.frame.height,
+        "rows_affected": injection.rows_affected,
+        "columns_affected": list(injection.columns_affected),
+        "summary": injection.summary,
+    }
+
+    output = pipeline.run(injection.frame)
+    if isinstance(output, BaseException):
+        failure = pipeline.describe(output)
+        rejected = scenario.expect == "rejection" and _is_rejection(output, scenario.error)
+        if rejected:
+            reason = f"rejected the faulted input with {failure.exception_type}, as expected"
+        elif scenario.expect == "rejection":
+            wanted = scenario.error or "a deliberate error"
+            reason = f"raised {failure.exception_type}, but {wanted} was expected"
+        else:
+            reason = f"the transformation raised {failure.exception_type}"
+        return ScenarioResult(
+            **facts,
+            status=Status.PASSED if rejected else Status.FAILED,
+            reason=reason,
+            pipeline_failure=failure,
+        )
+
+    facts["rows_out"] = output.height
+    if scenario.expect == "rejection":
+        return ScenarioResult(
+            **facts,
+            status=Status.FAILED,
+            reason="accepted faulted input that it was expected to reject",
+        )
+    checks = [
+        _check(assertion, output, clean_output)
+        for assertion in config.assertions
+        if assertion.applies_to(scenario)
+    ]
+    return ScenarioResult(
+        **facts,
+        status=_worst(check.status for check in checks),
+        reason=_count_checks(checks),
+        assertions=checks,
+    )
+
+
+def _is_rejection(error: BaseException, wanted: str | None) -> bool:
+    if not isinstance(error, Exception) or isinstance(error, _NEVER_A_REJECTION):
+        return False
+    return wanted is None or any(cls.__name__ == wanted for cls in type(error).__mro__)
+
+
+def _check(
+    assertion: Assertion,
+    output: pl.DataFrame,
+    baseline: pl.DataFrame,
+    evaluate: Callable[[pl.DataFrame, pl.DataFrame], CheckOutcome] | None = None,
+) -> AssertionResult:
+    evaluate = evaluate or assertion.evaluate
+    try:
+        outcome = evaluate(output, baseline)
+    except Exception as error:
+        return AssertionResult(
+            name=assertion.name,
+            type=assertion.type,
+            status=Status.ERROR,
+            blocking=assertion.blocking,
+            message=f"this check could not run ({type(error).__name__})",
+        )
+    status = Status(outcome.state)
+    if status is Status.FAILED and not assertion.blocking:
+        status = Status.WARNING
+    return AssertionResult(
+        name=assertion.name,
+        type=assertion.type,
+        status=status,
+        blocking=assertion.blocking,
+        message=outcome.message,
+        details=outcome.details,
+    )
+
+
+def _worst(statuses: Iterable[Status]) -> Status:
+    """The first of error, failed, warning, passed, skipped. Nothing at all is skipped."""
+    return min(statuses, key=_SEVERITY.index, default=Status.SKIPPED)
+
+
+def _count_checks(checks: list[AssertionResult]) -> str:
+    total = f"{len(checks)} check{'s' if len(checks) != 1 else ''}"
+    counts = [
+        f"{count} {status.value}"
+        for status in _SEVERITY
+        if (count := sum(check.status is status for check in checks))
+    ]
+    return f"{total}: {', '.join(counts)}"
+
+
+def _suite_status(
+    baseline: BaselineResult, usable: bool, scenarios: list[ScenarioResult], error: str | None
+) -> SuiteStatus:
+    if baseline.status is Status.FAILED:
+        return SuiteStatus.BASELINE_INVALID
+    if error is not None or not usable:
+        return SuiteStatus.ERROR
+    status = _worst(scenario.status for scenario in scenarios)
+    if status is not Status.ERROR and baseline.status is Status.WARNING:
+        status = _worst([status, Status.WARNING])
+    return SuiteStatus(status.value)
+
+
+def _shown_path(path: Path, base_dir: Path) -> str:
+    """A path without anything above the project, which could reveal a username."""
+    resolved = path.resolve()
+    if resolved.is_relative_to(base_dir):
+        return resolved.relative_to(base_dir).as_posix()
+    return path.name

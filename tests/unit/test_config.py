@@ -1,0 +1,158 @@
+from pathlib import Path
+
+import pytest
+
+from pipefault.config import load_config
+from pipefault.errors import ConfigError
+
+VALID = """
+version: 1
+pipeline:
+  callable: pipelines.orders:transform
+  engine: polars
+  input: data/orders.parquet
+run:
+  seed: 7
+  output_dir: out
+scenarios:
+  - type: duplicate_rows
+    fraction: 0.05
+  - type: null_spike
+    id: missing-customers
+    columns: [customer_id]
+    fraction: 0.15
+  - type: null_spike
+    id: no-amounts
+    columns: [amount]
+    fraction: 1.0
+    expect: rejection
+    error: ValueError
+assertions:
+  - type: not_null
+    columns: [customer_id]
+  - type: unique
+    columns: [customer_id]
+    blocking: false
+    exclude_scenarios: [missing-customers]
+  - type: matches_baseline
+    keys: [customer_id]
+"""
+
+
+def write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "pipefault.yaml"
+    path.write_text(text)
+    return path
+
+
+def test_loads_a_full_config(tmp_path: Path) -> None:
+    loaded = load_config(write(tmp_path, VALID))
+
+    config = loaded.config
+    assert loaded.base_dir == tmp_path
+    assert config.pipeline.callable == "pipelines.orders:transform"
+    assert config.run.seed == 7
+    assert [s.id for s in config.scenarios] == ["duplicate_rows", "missing-customers", "no-amounts"]
+    assert [a.type for a in config.assertions] == ["not_null", "unique", "matches_baseline"]
+    assert config.assertions[1].blocking is False
+
+
+def test_defaults(tmp_path: Path) -> None:
+    text = VALID.replace("run:\n  seed: 7\n  output_dir: out\n", "").replace(
+        "  engine: polars\n", ""
+    )
+
+    config = load_config(write(tmp_path, text)).config
+
+    assert config.pipeline.engine == "polars"
+    assert config.run.seed == 42
+    assert config.run.output_dir == Path(".pipefault/runs")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "where", "why"),
+    [
+        ("version: 1", "version: 2", "version", "1"),
+        ("  seed: 7", "  sead: 7", "run.sead", "not permitted"),
+        ("  seed: 7", "  seed: -1", "run.seed", "greater than or equal to 0"),
+        ("fraction: 0.15", "fraction: 1.5", "scenarios[1].fraction", "less than or equal to 1"),
+        ("type: duplicate_rows", "type: duplicate", "scenarios[0]", "duplicate_rows"),
+        ("id: missing-customers", "id: a b", "scenarios[1].id", "pattern"),
+        ("id: missing-customers", "id: duplicate_rows", "scenarios[1].id", "already used"),
+        ("    expect: rejection\n", "", "scenarios[2]", "expect: rejection"),
+        ("[missing-customers]", "[missing]", "assertions[1].exclude_scenarios", "'missing'"),
+        ("    blocking: false", "    scenarios: [no-amounts]", "assertions[1]", "not both"),
+        ("pipelines.orders:transform", "pipelines.orders", "pipeline.callable", "pattern"),
+        ("    keys: [customer_id]", "    keys: []", "assertions[2].keys", "at least 1"),
+    ],
+)
+def test_errors_name_the_exact_path(
+    tmp_path: Path, old: str, new: str, where: str, why: str
+) -> None:
+    assert VALID.count(old) == 1
+
+    with pytest.raises(ConfigError) as caught:
+        load_config(write(tmp_path, VALID.replace(old, new)))
+
+    assert caught.value.path == where
+    assert why in caught.value.message
+
+
+def test_reports_every_mistake_at_once(tmp_path: Path) -> None:
+    text = VALID.replace("fraction: 0.05", "fraction: 5").replace("fraction: 0.15", "fraction: 15")
+
+    with pytest.raises(ConfigError) as caught:
+        load_config(write(tmp_path, text))
+
+    assert "scenarios[0].fraction" in str(caught.value)
+    assert "scenarios[1].fraction" in str(caught.value)
+
+
+def test_a_scenario_that_nothing_checks_is_an_error(tmp_path: Path) -> None:
+    text = VALID.replace(
+        "  - type: not_null\n    columns: [customer_id]\n",
+        "  - type: not_null\n    columns: [customer_id]\n    scenarios: [duplicate_rows]\n",
+    )
+
+    with pytest.raises(ConfigError, match="no assertion applies") as caught:
+        load_config(write(tmp_path, text))
+
+    assert caught.value.path == "scenarios[1]"
+
+
+def test_a_scenario_that_expects_rejection_needs_no_assertion(tmp_path: Path) -> None:
+    only_rejection = VALID[: VALID.index("scenarios:")] + (
+        "scenarios:\n  - {type: null_spike, columns: [a], fraction: 1, expect: rejection}\n"
+    )
+
+    assert load_config(write(tmp_path, only_rejection)).config.assertions == ()
+
+
+def test_an_assertion_that_applies_to_nothing_is_an_error(tmp_path: Path) -> None:
+    text = VALID.replace("  - type: duplicate_rows\n    fraction: 0.05\n", "")
+
+    with pytest.raises(ConfigError, match="does not apply to any scenario") as caught:
+        load_config(write(tmp_path, text))
+
+    assert caught.value.path == "assertions[2]"
+
+
+def test_a_repeated_yaml_key_is_an_error(tmp_path: Path) -> None:
+    """YAML parsers keep the last one, which would silently drop the earlier checks."""
+    text = VALID + "assertions:\n  - {type: unique, columns: [customer_id]}\n"
+
+    with pytest.raises(ConfigError, match="'assertions' appears twice"):
+        load_config(write(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    "text", ["", "- a\n- b\n", "just text", "a: [1, 2", "a: !!python/object:x"]
+)
+def test_unreadable_files_are_config_errors(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ConfigError):
+        load_config(write(tmp_path, text))
+
+
+def test_a_missing_file_is_a_config_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="does not exist"):
+        load_config(tmp_path / "nope.yaml")

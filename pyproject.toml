@@ -55,6 +55,8 @@ filterwarnings = ["error"]
 [tool.mypy]
 strict = true
 files = ["src", "tests"]
+mypy_path = "src"
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [tool.ruff]

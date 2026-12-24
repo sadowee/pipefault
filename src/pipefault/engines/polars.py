@@ -18,7 +18,8 @@ class PolarsEngine:
 
     def to_polars(self, result: Any) -> pl.DataFrame:
         if isinstance(result, pl.DataFrame):
-            return result
+            # A copy, in case the user's code keeps the frame and edits it later.
+            return result.clone()
         hint = " Call .collect() on it first." if isinstance(result, pl.LazyFrame) else ""
         raise BadReturnError(
             f"the transformation returned {type(result).__name__}, not polars.DataFrame.{hint}"
