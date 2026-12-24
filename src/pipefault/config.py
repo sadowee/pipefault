@@ -32,7 +32,7 @@ class PipelineConfig(_Section):
 
 
 class RunConfig(_Section):
-    seed: int = Field(default=42, ge=0)
+    seed: int = Field(default=42, ge=0, strict=True)
     output_dir: Path = Path(".pipefault/runs")
 
 
@@ -86,9 +86,15 @@ def check_references(config: Config) -> None:
                     raise ConfigError(
                         f"there is no scenario with id '{name}'", f"assertions[{i}].{setting}"
                     )
-        if not any(assertion.applies_to(scenario) for scenario in config.scenarios):
+        # An expected rejection leaves no output, so naming only such scenarios checks nothing.
+        if not any(
+            assertion.applies_to(scenario)
+            and (scenario.expect == "contract" or assertion.scenarios is None)
+            for scenario in config.scenarios
+        ):
             raise ConfigError(
-                "this check does not apply to any scenario; set 'scenarios'", f"assertions[{i}]"
+                "this check does not apply to any scenario with output to check; set 'scenarios'",
+                f"assertions[{i}]",
             )
 
     for i, scenario in enumerate(config.scenarios):

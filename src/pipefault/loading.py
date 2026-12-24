@@ -29,7 +29,7 @@ def load_frame(path: Path) -> pl.DataFrame:
                 # Read every row before choosing types, so a late value cannot change the outcome.
                 return pl.read_csv(path, try_parse_dates=True, infer_schema_length=None)
     except (pl.exceptions.PolarsError, OSError) as error:
-        raise ConfigError(f"cannot read {path}: {error}", _INPUT) from error
+        raise ConfigError(f"cannot read {path} ({type(error).__name__})", _INPUT) from error
     raise ConfigError(f"{path.name} must be a Parquet or CSV file", _INPUT)
 
 
@@ -55,9 +55,13 @@ def load_callable(spec: str) -> Callable[..., Any]:
     module_name, _, function_name = spec.partition(":")
     try:
         module = importlib.import_module(module_name)
-    except (Exception, SystemExit) as error:
+    except (ImportError, SyntaxError) as error:  # these name code, never data
         raise ConfigError(
             f"importing '{module_name}' raised {type(error).__name__}: {error}", _CALLABLE
+        ) from error
+    except (Exception, SystemExit) as error:
+        raise ConfigError(
+            f"importing '{module_name}' raised {type(error).__name__}", _CALLABLE
         ) from error
     function = getattr(module, function_name, None)
     if function is None:

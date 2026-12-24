@@ -10,7 +10,7 @@ from pydantic import Field
 from pipefault.assertions.base import Assertion, CheckOutcome, Detail, missing_columns
 from pipefault.scenarios.base import Names, Scenario
 
-Tolerance = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+Tolerance = Annotated[float, Field(ge=0, allow_inf_nan=False, strict=True)]
 
 
 class MatchesBaseline(Assertion):
@@ -18,7 +18,7 @@ class MatchesBaseline(Assertion):
 
     type: Literal["matches_baseline"] = "matches_baseline"
     keys: Names
-    relative_tolerance: Tolerance = 1e-9
+    relative_tolerance: Annotated[Tolerance, Field(lt=1)] = 1e-9
     absolute_tolerance: Tolerance = 1e-9
 
     @property

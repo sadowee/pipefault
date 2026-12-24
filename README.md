@@ -14,11 +14,12 @@ You need Python 3.11 or newer.
 git clone https://github.com/sadowee/faultline.git
 cd faultline
 python3 -m venv .venv
-.venv/bin/pip install .
-.venv/bin/pipefault demo
+source .venv/bin/activate
+pip install .
+pipefault demo
 ```
 
-On Windows, use `.venv\Scripts\` instead of `.venv/bin/`.
+On Windows, activate with `.venv\Scripts\activate` instead.
 
 The demo runs two versions of a revenue-per-customer pipeline on made-up orders. The first one is correct on clean data:
 
@@ -107,9 +108,10 @@ Schema changes, late events, distribution shifts, GitHub Actions summaries, drif
 ## Limits and safety
 
 - **It runs your code.** The configured function runs with your permissions, so use pipefault only with code you trust. It does not stop that function from writing to a database or a remote path.
+- **Code that kills the process gets no report.** pipefault catches crashes and `sys.exit()`, but not `os._exit()` or a crash in native code. In CI, a missing report means nothing was checked, whatever the exit code.
 - **Test data must fit in memory.**
 - **Scenarios share one Python process.** State your code keeps in global variables carries over from one scenario to the next.
-- **Reports leave out data values.** They contain counts, column names, your settings and the location of errors. The text of exceptions is included only with `--include-error-messages`, because it can quote your data.
+- **Reports leave out data values.** They contain counts, column names, your settings and the location of errors. If your pipeline turns values into column names, as a pivot does, those names appear. The text of exceptions is included only with `--include-error-messages`, because it can quote your data.
 - **Your input file is never modified by pipefault.** If it changes while a run is in progress, the run is reported as an error.
 
 ## Licence

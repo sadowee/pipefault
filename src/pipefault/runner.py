@@ -42,6 +42,10 @@ from pipefault.models import (
 from pipefault.scenarios.base import Scenario, scenario_rng
 
 _NEVER_A_REJECTION = (BadReturnError, ImportError, MemoryError, RecursionError)
+_BASELINE_PROBLEMS = {
+    Status.FAILED: "the pipeline does not honour its contract on clean input",
+    Status.ERROR: "a check could not run on the clean output",
+}
 _SEVERITY = (Status.ERROR, Status.FAILED, Status.WARNING, Status.PASSED, Status.SKIPPED)
 
 
@@ -177,11 +181,14 @@ def _run_baseline(
     # The baseline must satisfy every check, including those limited to some scenarios.
     checks = [
         _check(
-            assertion,
+            # Nothing can be compared with an unusable baseline, so here this check always blocks.
+            assertion.model_copy(update={"blocking": True}),
             second,
             output,
-            assertion.evaluate_baseline if isinstance(assertion, MatchesBaseline) else None,
+            assertion.evaluate_baseline,
         )
+        if isinstance(assertion, MatchesBaseline)
+        else _check(assertion, second, output)
         for assertion in assertions
     ]
     status = _worst(check.status for check in checks)
@@ -191,7 +198,7 @@ def _run_baseline(
         rows_in=frame.height,
         rows_out=output.height,
         assertions=checks,
-        problem=None if usable else "the pipeline does not honour its contract on clean input",
+        problem=_BASELINE_PROBLEMS.get(status),
     )
     return result, output if usable else None
 
@@ -214,7 +221,9 @@ def _run_scenario(
     }
     try:
         injection = scenario.apply(frame, scenario_rng(config.run.seed, scenario.id))
-    except Exception as error:
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:  # Polars panics are not Exceptions
         return ScenarioResult(
             **facts,
             status=Status.ERROR,
@@ -280,7 +289,9 @@ def _check(
     evaluate = evaluate or assertion.evaluate
     try:
         outcome = evaluate(output, baseline)
-    except Exception as error:
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:  # Polars panics are not Exceptions
         return AssertionResult(
             name=assertion.name,
             type=assertion.type,

@@ -220,7 +220,7 @@ def test_other_values_must_be_exactly_equal(before: pl.Series, after: pl.Series)
     baseline = pl.DataFrame({"id": [1], "x": before})
     output = pl.DataFrame({"id": [1], "x": after})
 
-    assert state(output, baseline, relative_tolerance=1.0, absolute_tolerance=1.0) == "failed"
+    assert state(output, baseline, relative_tolerance=0.5, absolute_tolerance=1.0) == "failed"
 
 
 @pytest.mark.parametrize(
@@ -239,8 +239,8 @@ def test_other_values_must_be_exactly_equal(before: pl.Series, after: pl.Series)
     ],
 )
 def test_special_floats_that_differ_fail(before: float | None, after: float | None) -> None:
-    for tolerance in (1e-9, 10.0):
-        settings = {"relative_tolerance": tolerance, "absolute_tolerance": tolerance}
+    for relative, absolute in ((1e-9, 1e-9), (0.5, 10.0)):
+        settings = {"relative_tolerance": relative, "absolute_tolerance": absolute}
 
         assert state(floats(after), floats(before), **settings) == "failed"
 

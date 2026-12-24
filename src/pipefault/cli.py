@@ -101,10 +101,18 @@ def _run_and_report(config: Path, *, include_error_messages: bool = False) -> Su
         loaded = load_config(config)
         report = run_suite(loaded, include_error_messages=include_error_messages)
         directory = write_reports(report, loaded.base_dir / loaded.config.run.output_dir)
+        typer.echo(render_console(report), nl=False)
+        typer.echo(f"Reports: {_relative(directory)}")
+    except KeyboardInterrupt:
+        raise
     except ConfigError as error:
         typer.echo(f"Configuration error\n{error}", err=True)
+        if error.__cause__ and include_error_messages:
+            typer.echo(f"Caused by: {error.__cause__}", err=True)
+        elif error.__cause__:
+            typer.echo("Add --include-error-messages for the original error.", err=True)
         raise typer.Exit(EXIT_CONFIG_ERROR) from error
-    except Exception as error:
+    except BaseException as error:  # Polars panics are not Exceptions
         # The message is left out because it could quote the user's data.
         detail = f": {error}" if include_error_messages else ""
         typer.echo(
@@ -112,8 +120,6 @@ def _run_and_report(config: Path, *, include_error_messages: bool = False) -> Su
             err=True,
         )
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
-    typer.echo(render_console(report), nl=False)
-    typer.echo(f"Reports: {_relative(directory)}")
     return report
 
 

@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import polars as pl
 import pytest
 from tests.conftest import MakeProject, Project
 from typer.testing import CliRunner, Result
@@ -107,3 +108,35 @@ def test_config_defaults_to_the_current_directory(
     monkeypatch.chdir(make_project().root)
 
     assert invoke("run").exit_code == 0
+
+
+def test_a_panic_outside_the_pipeline_exits_4(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def panic(*_: object) -> None:
+        raise pl.exceptions.PanicException("SECRET-7")
+
+    monkeypatch.setattr(cli, "render_console", panic)
+
+    result = run(make_project())
+
+    assert result.exit_code == 4
+    assert "SECRET-7" not in result.output
+
+
+@pytest.mark.parametrize("where", ["import", "csv"])
+def test_config_errors_quote_data_only_on_request(make_project: MakeProject, where: str) -> None:
+    project = make_project()
+    if where == "import":
+        (project.root / f"{project.module}.py").write_text("int('SECRET-7')\n")
+    else:
+        project.data.with_name("bad.csv").write_text('a,b\n1,2\n1,2,"SECRET-7\n')
+        project.config.write_text(project.config.read_text().replace("orders.parquet", "bad.csv"))
+
+    quiet, verbose = run(project), run(project, "--include-error-messages")
+
+    assert (quiet.exit_code, verbose.exit_code) == (2, 2)
+    assert "SECRET-7" not in quiet.output
+    assert "--include-error-messages" in quiet.stderr
+    if where == "import":
+        assert "SECRET-7" in verbose.stderr

@@ -55,3 +55,12 @@ def test_rejects_input_it_cannot_change() -> None:
 def test_a_key_can_be_listed_only_once() -> None:
     with pytest.raises(ValidationError, match="more than once"):
         DuplicateRows(fraction=0.1, keys=["customer", "customer"])
+
+
+def test_the_seed_decides_which_rows_are_sampled() -> None:
+    scenario = DuplicateRows(fraction=0.05)
+
+    first = scenario.apply(orders(), scenario_rng(1, "x")).frame
+    second = scenario.apply(orders(), scenario_rng(2, "x")).frame
+
+    assert not first.equals(second)

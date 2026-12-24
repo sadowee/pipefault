@@ -10,6 +10,7 @@ from tests.conftest import ORDERS, MakeProject, Project
 
 from pipefault.config import load_config
 from pipefault.errors import ConfigError
+from pipefault.loading import import_path
 from pipefault.models import ScenarioResult, Status, SuiteReport, SuiteStatus
 from pipefault.runner import run_suite
 
@@ -185,9 +186,10 @@ def test_the_baseline_faces_checks_limited_to_other_scenarios(make_project: Make
     assert run(make_project(assertions=checks)).status == SuiteStatus.BASELINE_INVALID
 
 
-def test_a_transform_that_is_not_deterministic(make_project: MakeProject) -> None:
+@pytest.mark.parametrize("blocking", ["true", "false"])
+def test_a_transform_that_is_not_deterministic(make_project: MakeProject, blocking: str) -> None:
     """Without a second clean run, the fault would get the blame."""
-    checks = "\n  - {type: matches_baseline, keys: [order_id]}\n"
+    checks = f"\n  - {{type: matches_baseline, keys: [order_id], blocking: {blocking}}}\n"
 
     report = run(make_project("return df.with_columns(n=len(calls))", assertions=checks))
 
@@ -235,28 +237,31 @@ def test_input_changed_during_the_run_is_an_error(make_project: MakeProject) -> 
     assert "changed during the run" in (report.error or "")
 
 
+@pytest.mark.parametrize("error", [RuntimeError, pl.exceptions.PanicException])
 def test_a_check_that_crashes_is_our_error(
-    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
 ) -> None:
     from pipefault.assertions.builtins import NotNull
 
     def crash(*_: object) -> None:
-        raise RuntimeError("SECRET-7")
+        raise error("SECRET-7")
 
     monkeypatch.setattr(NotNull, "evaluate", crash)
     report = run(make_project())
 
     assert (report.status, report.exit_code) == (SuiteStatus.ERROR, 4)
     assert "SECRET-7" not in report.model_dump_json()
+    assert "could not run" in (report.baseline.problem or "")
 
 
+@pytest.mark.parametrize("error", [RuntimeError, pl.exceptions.PanicException])
 def test_a_fault_that_crashes_is_our_error(
-    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
 ) -> None:
     from pipefault.scenarios.duplicates import DuplicateRows
 
     def crash(*_: object) -> None:
-        raise RuntimeError
+        raise error("x")
 
     monkeypatch.setattr(DuplicateRows, "apply", crash)
     report = run(make_project())
@@ -313,3 +318,76 @@ def test_the_input_file_is_never_modified(make_project: MakeProject) -> None:
 
     assert project.data.read_bytes() == before
     assert pl.read_parquet(project.data).equals(ORDERS)
+
+
+def test_a_transform_that_fails_on_its_second_clean_run(make_project: MakeProject) -> None:
+    checks = "\n  - {type: matches_baseline, keys: [order_id]}\n"
+
+    report = run(
+        make_project("if len(calls) == 2:\n    raise OSError\nreturn df", assertions=checks)
+    )
+
+    assert report.status == SuiteStatus.BASELINE_INVALID
+    assert "run again" in (report.baseline.problem or "")
+
+
+def test_a_warning_on_clean_input_alone_still_shows(make_project: MakeProject) -> None:
+    project = make_project(
+        "return df.with_columns(order_id=1) if df.height == 100 else df.unique('order_id')",
+        assertions=UNIQUE_ORDERS + "    blocking: false\n",
+    )
+
+    report = run(project)
+
+    assert only(report).status == Status.PASSED
+    assert report.status == SuiteStatus.WARNING
+
+
+def test_an_error_outranks_a_failure(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pipefault.scenarios.null_spike import NullSpike
+
+    def crash(*_: object) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(NullSpike, "apply", crash)
+    scenarios = (
+        "  - {type: duplicate_rows, fraction: 0.05}\n"
+        "  - {type: null_spike, columns: [amount], fraction: 0.1}"
+    )
+
+    report = run(make_project(scenarios=scenarios, assertions=UNIQUE_ORDERS))
+
+    assert [s.status for s in report.scenarios] == [Status.FAILED, Status.ERROR]
+    assert report.exit_code == 4
+
+
+def test_no_path_outside_the_project_is_reported(make_project: MakeProject) -> None:
+    project = make_project()
+    outside = project.root / "elsewhere.parquet"
+    project.data.rename(outside)
+    nested = project.root / "nested"
+    nested.mkdir()
+    config = nested / "pipefault.yaml"
+    config.write_text(project.config.read_text().replace("orders.parquet", str(outside)))
+    (project.root / f"{project.module}.py").rename(nested / f"{project.module}.py")
+
+    report = run_suite(load_config(config))
+
+    assert report.input.path == "elsewhere.parquet"
+    assert str(project.root) not in report.model_dump_json()
+
+
+def test_a_crash_inside_a_library_points_at_the_users_line(make_project: MakeProject) -> None:
+    """A virtual environment often sits inside the project."""
+    project = make_project("from site_library import crash\nif df.height > 100: crash()\nreturn df")
+    library = project.root / ".venv" / "site-packages"
+    library.mkdir(parents=True)
+    (library / "site_library.py").write_text("def crash():\n    raise ValueError\n")
+
+    with import_path(library):
+        failure = only(run(project)).pipeline_failure
+
+    assert failure is not None
+    assert failure.location == f"{project.module}.py:8"

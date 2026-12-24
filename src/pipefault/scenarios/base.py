@@ -21,7 +21,7 @@ def _no_repeats(names: tuple[str, ...]) -> tuple[str, ...]:
     return names
 
 
-Fraction = Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)]
+Fraction = Annotated[float, Field(gt=0, le=1, allow_inf_nan=False, strict=True)]
 Names = Annotated[tuple[str, ...], Field(min_length=1), AfterValidator(_no_repeats)]
 """At least one name, each listed once."""
 
