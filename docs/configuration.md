@@ -1,0 +1,285 @@
+# Configuration and checks
+
+pipefault reads one YAML file, `pipefault.yaml` by default. `pipefault init` writes a starter one, and never overwrites a file. See also [scenarios](scenarios.md) and [GitHub Actions](github-actions.md).
+
+## A full example
+
+The transformation:
+
+```python
+# pipelines/orders.py
+import polars as pl
+
+
+def transform(df: pl.DataFrame) -> pl.DataFrame:
+    return df.unique(subset="order_id", keep="first", maintain_order=True)
+```
+
+The config, for input with the columns `order_id`, `customer_id`, `amount` and `status`:
+
+```yaml
+version: 1
+
+pipeline:
+  callable: pipelines.orders:transform
+  input: data/orders.parquet
+
+run:
+  seed: 42
+  output_dir: .pipefault/runs
+
+scenarios:
+  - type: duplicate_rows
+    fraction: 0.05
+
+  - type: null_spike
+    id: missing-customers
+    columns: [customer_id]
+    fraction: 0.15
+
+  - type: drop_column
+    column: order_id
+    expect: rejection
+    error: ColumnNotFoundError
+
+  - type: empty_batch
+
+assertions:
+  - type: not_null
+    columns: [order_id]
+
+  - type: unique
+    columns: [order_id]
+
+  - type: matches_baseline
+    keys: [order_id]
+
+  - type: row_count
+    min: 1
+    exclude_scenarios: [empty_batch]
+
+  - type: not_null
+    columns: [customer_id]
+    blocking: false
+```
+
+Run it with `pipefault run`, or `pipefault run -c path/to/file.yaml`.
+
+## Top level
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `version` | required | Must be `1` |
+| `pipeline` | required | Your function and its input |
+| `run` | see below | Seed and report folder |
+| `scenarios` | required, at least one | The [faults](scenarios.md) |
+| `assertions` | none | The checks |
+
+Unknown settings, repeated keys and unknown ids are errors. Errors name the exact place, such as `scenarios[1].fraction`.
+
+## Pipeline settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `callable` | required | `package.module:function`. It takes one Polars dataframe and returns one |
+| `input` | required | A `.parquet` or `.csv` file of test data |
+| `engine` | `polars` | Only `polars` |
+
+CSV types are inferred from every row, and dates are parsed where possible. The input is never modified. If it changes during a run, the run is an error.
+
+The function runs in the pipefault process with your permissions, so only use code you trust.
+
+## Run settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `seed` | 42 | Whole number, 0 or more |
+| `output_dir` | `.pipefault/runs` | Each run writes `report.json` and `report.md` into a new folder here |
+
+## Paths and imports
+
+Relative paths (`input`, `output_dir`) start from the config file's folder, not from where you run the command. That folder is also put first on the Python import path, so `pipelines.orders` means `pipelines/orders.py` beside the config. Your own dependencies must be installed in the same environment. A module named like one in Python's standard library may not be used, so give it another name.
+
+## Quoting text
+
+Quote dates and words such as `yes`, `no`, `on` and `off` when you mean text. YAML reads them as dates or true/false.
+
+## How checks work
+
+Checks run on your function's output. Every check also runs on the output from clean input, whatever `scenarios` it is limited to. That run is the baseline. If a blocking check fails there, the baseline is invalid and no faults run.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `blocking` | `true` | `false` turns a failure into a warning, which does not fail the run |
+| `scenarios` | none | Only check after these scenario ids |
+| `exclude_scenarios` | none | Check after all scenarios except these ids |
+
+Use `scenarios` or `exclude_scenarios`, not both. By default a check applies to every scenario, except `matches_baseline`, which applies to scenarios of type `duplicate_rows` and `shuffle_rows`: the faults a correct pipeline should absorb completely. Name other scenarios in `scenarios` to compare them too.
+
+These are configuration errors: an unknown id, a scenario with `expect: contract` that no check applies to, and a check that applies to no scenario with output to check. The second one matters for a suite without `duplicate_rows` or `shuffle_rows`: `matches_baseline` then needs `scenarios`.
+
+A missing column makes a check fail, not error. A crash in your function under a fault fails the scenario, whatever `blocking` says.
+
+### Skipped checks
+
+A check on values that finds nothing to check is `skipped`, never `passed`. Reports show it. A scenario where every check was skipped is itself skipped. Skips do not fail the run, so to forbid empty output, add `row_count` with `min: 1`.
+
+## Type names
+
+`schema_matches` accepts the Polars names `Boolean`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`, `Float64`, `Decimal`, `String`, `Categorical`, `Enum`, `Binary`, `Date`, `Datetime`, `Time`, `Duration`, `List`, `Array` and `Struct`. Only the outer type counts: `Datetime` matches any unit or time zone, and `List` any item type. [`cast_column`](scenarios.md#cast_column) accepts a shorter list.
+
+`matches_baseline` compares full types, including units and time zones.
+
+## `not_null`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `columns` | required | One or more column names, each once |
+
+Fails if a listed column is missing or holds a null. NaN is not a null. Skipped if the output has no rows.
+
+```yaml
+- type: not_null
+  columns: [order_id, customer_id]
+```
+
+## `unique`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `columns` | required | The columns that together must be unique |
+
+Fails if a column is missing or two rows share their values. Rows with a null in any listed column are ignored, so use `not_null` for those. Skipped if there are no rows, or every row has such a null.
+
+```yaml
+- type: unique
+  columns: [order_id]
+```
+
+## `matches_baseline`
+
+| Setting | Default | Limits |
+|---|---|---|
+| `keys` | required | Columns that identify one output row |
+| `relative_tolerance` | 1e-9 | 0 or more, below 1 |
+| `absolute_tolerance` | 1e-9 | 0 or more, finite |
+
+Compares the output with the output from clean input. Rows are matched on `keys` (null matches null). Row and column order are ignored. It fails on missing, extra or repeated keys, on added or removed columns, on a changed type, or on different values. `Float32` and `Float64` values may differ within either tolerance. Everything else must be equal, including `Decimal`. Null equals null and NaN equals NaN, but null does not equal NaN. Skipped if both outputs have no rows.
+
+With this check, the clean input runs twice. The baseline is invalid if the two results differ, or the clean output has repeated keys, or your function fails the second time. A baseline failure of this check blocks even if `blocking` is `false`.
+
+```yaml
+- type: matches_baseline
+  keys: [order_id]
+```
+
+## `row_count`
+
+| Setting | Default | Limits |
+|---|---|---|
+| `min` | none | Whole number, at least 1 |
+| `max` | none | Whole number, at least 0 |
+
+Set at least one, with `min` not above `max`. Both limits are included. It fails outside them and never skips: zero rows fails `min: 1`. Batch faults often need it in `exclude_scenarios`.
+
+```yaml
+- type: row_count
+  min: 1
+  max: 100000
+```
+
+## `column_exists`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `columns` | required | Columns the output must have |
+
+Fails if any is missing, and names all of them. Works with zero rows and never skips.
+
+```yaml
+- type: column_exists
+  columns: [order_id, amount]
+```
+
+## `allowed_values`
+
+| Setting | Default | Limits |
+|---|---|---|
+| `column` | required | A column name |
+| `values` | required | At least one. All text, all numbers or all `true`/`false`, with no repeats |
+
+Fails if a value is not listed (NaN included), if the column is missing, or if its type cannot hold that kind of value: text fits `String`, `Categorical` and `Enum` columns, numbers fit number columns, and `true`/`false` fits `Boolean`. Date and time columns cannot be checked. Nulls are ignored. Skipped if there are no rows or only nulls, but a column of the wrong type fails even when it is all null.
+
+```yaml
+- type: allowed_values
+  column: status
+  values: [paid, open]
+```
+
+## `numeric_range`
+
+| Setting | Default | Limits |
+|---|---|---|
+| `column` | required | A column name |
+| `min` | none | A finite number |
+| `max` | none | A finite number |
+
+Set at least one, with `min` not above `max`. Both are included. Fails on values outside them, on any NaN, on a missing column, or on a column that is not numbers. Infinity fails the limit it passes: positive infinity fails when `max` is set. Nulls are ignored. Skipped if there are no rows or only nulls, but a text column fails.
+
+```yaml
+- type: numeric_range
+  column: amount
+  min: 0
+```
+
+## `schema_matches`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `columns` | required | A map of column name to [type name](#type-names), at least one |
+| `allow_extra` | `false` | Whether other columns are allowed |
+
+Fails on a missing column, a wrong type, or an extra column, and reports them together. Column order is ignored. It works with zero rows and never skips.
+
+```yaml
+- type: schema_matches
+  columns:
+    order_id: Int64
+    amount: Float64
+  allow_extra: true
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | No blocking failure. Warnings, skips, and a run where nothing was checked also give 0 |
+| 1 | A blocking check failed, or your function raised or returned a non-dataframe, under a fault |
+| 2 | The configuration or the command is wrong, including a function that cannot be imported and a fault that cannot be injected. Found before your function runs |
+| 3 | The pipeline fails on clean input, so no faults ran |
+| 4 | pipefault or its environment failed, so the run proves nothing |
+
+Read the report as well as the code. Reports hold no data values unless you pass `--include-error-messages`, because error messages can quote your data. They do hold your settings and column names.
+
+## Run a suite from pytest
+
+```python
+from pipefault.testing import check_suite
+
+
+def test_orders_contract():
+    check_suite()
+```
+
+`check_suite(config="pipefault.yaml", *, include_error_messages=False)` uses the same runner as `pipefault run`. A relative `config` path starts from the folder pytest runs in, not the test file's folder. Paths inside the config still start from the config's folder.
+
+| Result of the suite | What the test does |
+|---|---|
+| Passed | Passes, and `check_suite` returns the report |
+| Blocking failure, invalid baseline, configuration error or harness error (exit 1 to 4) | Fails, with the console report or error as the message |
+| Nothing was checked | Is skipped |
+| A warning, or a skipped check in an otherwise passing suite | Passes with a `PipefaultWarning` |
+
+It writes no report files and no GitHub summary. pytest must be installed. If your pytest settings turn warnings into errors, a `PipefaultWarning` fails the test. To allow it, add `ignore::pipefault.testing.PipefaultWarning` to `filterwarnings`.
+
+Each suite imports the project's code afresh, as `pipefault run` would, so two projects may use the same module names. Modules of the project that your test file has already imported are used as they are, so patches on them take effect. If Python would use another project's file instead of yours, that is a configuration error.
