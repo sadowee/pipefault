@@ -246,6 +246,33 @@ def test_markdown_escapes_user_text() -> None:
     assert not any(line.startswith(("c\\`d", "c`d")) for line in text.splitlines())
 
 
+def test_markdown_does_not_mention_people() -> None:
+    """GitHub still links ``\\@name`` and ``&#64;name``. A zero-width space stops it."""
+    at = "@octocat"
+    bad = check(Status.FAILED, name=f"not_null({at})", message=at)
+    failure = PipelineFailure(exception_type=at, location=at, message=at)
+    text = render_markdown(
+        report(
+            SuiteStatus.FAILED,
+            scenarios=[
+                scenario(
+                    at,
+                    Status.FAILED,
+                    reason=at,
+                    summary=at,
+                    assertions=[bad],
+                    pipeline_failure=failure,
+                )
+            ],
+            baseline=BaselineResult(status=Status.PASSED, rows_in=1, rows_out=1, problem=at),
+            input=InputInfo(path=at, sha256="0" * 64, rows=1, columns=1),
+            not_run=[at],
+        )
+    )
+
+    assert text.count("@") == text.count("@&#8203;octocat") >= 12
+
+
 def test_console_is_plain_and_one_line_per_item() -> None:
     text = render_console(failed_report())
     lines = text.splitlines()

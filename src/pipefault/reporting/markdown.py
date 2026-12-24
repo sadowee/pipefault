@@ -9,13 +9,16 @@ from pipefault.reporting.console import (
     one_line,
     problems,
     reason_sentence,
+    render_failure,
     result_word,
     run_facts,
     status_word,
 )
 
 _SPECIAL = str.maketrans(
-    {"&": "&amp;", "<": "&lt;", ">": "&gt;"} | {char: f"\\{char}" for char in "\\`*[]|~#"}
+    # GitHub turns even an escaped @name into a mention, unless something invisible splits it.
+    {"&": "&amp;", "<": "&lt;", ">": "&gt;", "@": "@&#8203;"}
+    | {char: f"\\{char}" for char in "\\`*[]|~#"}
 )
 # An underscore inside a word is literal in GitHub Markdown; only the others need escaping.
 _EDGE_UNDERSCORE = re.compile(r"(?<![^\W_])_|_(?![^\W_])")
@@ -67,3 +70,9 @@ def render_markdown(report: SuiteReport) -> str:
 
     lines += ["", " · ".join(run_facts(report, _escape))]
     return "\n".join(lines) + "\n"
+
+
+def render_failure_markdown(error: BaseException, *, include_error_messages: bool) -> str:
+    """The summary of a run that has no report."""
+    text = render_failure(error, include_error_messages=include_error_messages)
+    return "\n\n".join(["## pipefault: error", *map(_escape, text.splitlines())]) + "\n"

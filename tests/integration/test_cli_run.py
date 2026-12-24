@@ -3,7 +3,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from tests.conftest import MakeProject, Project
+from tests.conftest import CHECKS, MakeProject, Project
 from typer.testing import CliRunner, Result
 
 from pipefault import cli
@@ -140,3 +140,75 @@ def test_config_errors_quote_data_only_on_request(make_project: MakeProject, whe
     assert "--include-error-messages" in quiet.stderr
     if where == "import":
         assert "SECRET-7" in verbose.stderr
+
+
+def test_run_writes_the_github_summary_when_asked_to(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    project = make_project(assertions=UNIQUE)
+
+    assert run(project).exit_code == 1
+
+    assert summary.read_text() == reports(project)[1].read_text()
+
+
+def test_a_run_that_could_not_finish_says_so_in_the_github_summary(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Otherwise a job with two suites could show only the one that passed."""
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    assert run(make_project()).exit_code == 0
+    assert run(make_project(scenarios="  - {type: '@octocat'}")).exit_code == 2
+    config_error = summary.read_text()
+
+    def crash(*_: object, **__: object) -> None:
+        raise RuntimeError("SECRET-7")
+
+    monkeypatch.setattr(cli, "run_suite", crash)
+    assert run(make_project()).exit_code == 4
+    crashed = summary.read_text().removeprefix(config_error)
+
+    assert "\n\n## pipefault: error\n\nConfiguration error\n\n" in config_error
+    assert "scenarios\\[0\\]" in config_error
+    assert "@octocat" not in config_error
+    assert crashed.startswith("\n## pipefault: error\n\npipefault itself failed")
+    assert "SECRET-7" not in crashed
+
+
+def test_the_demo_does_not_write_a_github_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its first pipeline fails on purpose, which would look like a real failure."""
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.chdir(tmp_path)
+
+    assert invoke("demo").exit_code == 0
+
+    assert not (tmp_path / "summary.md").exists()
+
+
+@pytest.mark.parametrize(("assertions", "exit_code"), [(CHECKS, 0), (UNIQUE, 1)])
+def test_an_unwritable_github_summary_does_not_change_the_verdict(
+    make_project: MakeProject,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    assertions: str,
+    exit_code: int,
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "no" / "summary.md"))
+
+    result = run(make_project(assertions=assertions))
+
+    assert result.exit_code == exit_code
+    assert "could not write the GitHub summary" in result.stderr
+    assert "pipefault: " in result.stdout
+
+
+def test_an_ordinary_mistake_does_not_suggest_a_hidden_error(make_project: MakeProject) -> None:
+    result = run(make_project(scenarios="  - {type: duplicate_rows, fraction: 7}"))
+
+    assert "--include-error-messages" not in result.stderr

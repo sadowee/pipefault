@@ -102,7 +102,7 @@ def load_config(path: Path) -> LoadedConfig:
     try:
         config = Config.model_validate(data)
     except ValidationError as error:
-        raise _as_config_error(error) from error
+        raise _as_config_error(error) from None  # it already says everything
     check_references(config)
     return LoadedConfig(config, path.resolve().parent)
 

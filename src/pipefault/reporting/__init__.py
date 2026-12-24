@@ -3,11 +3,20 @@
 from pathlib import Path
 
 from pipefault.models import SuiteReport
-from pipefault.reporting.console import render_console
+from pipefault.reporting.console import render_console, render_failure
+from pipefault.reporting.github import write_github_summary
 from pipefault.reporting.json import render_json
-from pipefault.reporting.markdown import render_markdown
+from pipefault.reporting.markdown import render_failure_markdown, render_markdown
 
-__all__ = ["render_console", "render_json", "render_markdown", "write_reports"]
+__all__ = [
+    "render_console",
+    "render_failure",
+    "render_failure_markdown",
+    "render_json",
+    "render_markdown",
+    "write_github_summary",
+    "write_reports",
+]
 
 
 def write_reports(report: SuiteReport, output_dir: Path) -> Path:
