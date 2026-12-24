@@ -1,6 +1,7 @@
 import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
+from pydantic import ValidationError
 
 from pipefault.errors import ConfigError
 from pipefault.scenarios.base import scenario_rng
@@ -49,3 +50,8 @@ def test_rejects_input_it_cannot_change() -> None:
         DuplicateRows(fraction=0.1, keys=["nope"]).check_input(orders())
     with pytest.raises(ConfigError, match="has no rows"):
         DuplicateRows(fraction=0.1).check_input(orders(0))
+
+
+def test_a_key_can_be_listed_only_once() -> None:
+    with pytest.raises(ValidationError, match="more than once"):
+        DuplicateRows(fraction=0.1, keys=["customer", "customer"])

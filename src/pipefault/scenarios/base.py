@@ -10,11 +10,20 @@ from typing import Annotated, Literal
 
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from pipefault.errors import ConfigError
 
+
+def _no_repeats(names: tuple[str, ...]) -> tuple[str, ...]:
+    if len(set(names)) != len(names):
+        raise ValueError("the same name is listed more than once")
+    return names
+
+
 Fraction = Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)]
+Names = Annotated[tuple[str, ...], Field(min_length=1), AfterValidator(_no_repeats)]
+"""At least one name, each listed once."""
 
 
 @dataclass(frozen=True)

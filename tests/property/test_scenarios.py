@@ -11,10 +11,13 @@ from polars.testing import assert_frame_equal
 
 from pipefault.scenarios.base import Scenario, scenario_rng
 from pipefault.scenarios.duplicates import DuplicateRows
+from pipefault.scenarios.null_spike import NullSpike
 
 SCENARIOS: list[Scenario] = [
     DuplicateRows(fraction=0.3),
     DuplicateRows(id="by_key", fraction=0.3, keys=["group"]),
+    NullSpike(columns=["number"], fraction=0.3),
+    NullSpike(id="several_columns", columns=["group", "number", "value"], fraction=0.3),
 ]
 
 # "group" always holds at least one value, so every scenario has something to act on.

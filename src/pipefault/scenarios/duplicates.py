@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Literal
 
 import numpy as np
 import polars as pl
-from pydantic import Field
 
 from pipefault.scenarios.base import (
     Fraction,
     Injection,
+    Names,
     Scenario,
     require_columns,
     require_rows,
@@ -23,7 +23,7 @@ class DuplicateRows(Scenario):
 
     type: Literal["duplicate_rows"] = "duplicate_rows"
     fraction: Fraction
-    keys: Annotated[tuple[str, ...], Field(min_length=1)] | None = None
+    keys: Names | None = None
 
     def check_input(self, frame: pl.DataFrame) -> None:
         require_rows(frame)
