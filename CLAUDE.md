@@ -37,6 +37,11 @@ Token-saving tools (RTK, Ponytail) never justify skipping validation. Before a p
 
 ## Commands
 
-Added with the package skeleton in Milestone 0. The dev environment is a project-local `.venv`; do not install into the system or Anaconda Python.
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e . --group dev   # once; needs pip 25.1+
+.venv/bin/pytest                    # or a single path while iterating
+.venv/bin/mypy
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+```
 
-Spark tests need Java 17, 21 or 25.
+Use the project's `.venv`, never the system or Anaconda Python. Spark tests (Milestone 4) need Java 17, 21 or 25.
