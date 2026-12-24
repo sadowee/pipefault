@@ -19,8 +19,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest and newest supported versions.
-        python-version: ["3.11", "3.14"]
+        include:
+          # The newest of everything.
+          - python-version: "3.14"
+            pins: ""
+          # The oldest of everything: keep these equal to the lower bounds in pyproject.toml.
+          - python-version: "3.11"
+            pins: numpy==2.0.* polars==1.30.* pydantic==2.10.* pyyaml==6.0.2 typer==0.26.*
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +34,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade "pip>=25.1"
-      - run: python -m pip install --editable . --group dev
+      - run: python -m pip install --editable . --group dev $PINS
+        env:
+          PINS: ${{ matrix.pins }}
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy

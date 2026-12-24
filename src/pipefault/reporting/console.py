@@ -1,0 +1,130 @@
+"""The plain-text report, and the wording it shares with the Markdown one."""
+
+from collections.abc import Callable
+
+from pipefault.models import (
+    AssertionResult,
+    PipelineFailure,
+    ScenarioResult,
+    Status,
+    SuiteReport,
+    SuiteStatus,
+)
+
+_VERDICTS = {
+    SuiteStatus.PASSED: "passed",
+    SuiteStatus.FAILED: "failed",
+    SuiteStatus.WARNING: "warning, a non-blocking check failed",
+    SuiteStatus.SKIPPED: "skipped, nothing was checked",
+    SuiteStatus.BASELINE_INVALID: "baseline invalid, no faults were tested",
+    SuiteStatus.ERROR: "harness error, this run proves nothing",
+}
+_STATUS_WORDS = {Status.SKIPPED: "skipped (nothing was checked)"}
+
+Escape = Callable[[str], str]
+
+
+def one_line(text: str) -> str:
+    """Replace newlines and control characters, so text cannot start a line or add colour."""
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
+def _harness_failed(report: SuiteReport) -> bool:
+    return report.error is not None or report.status is SuiteStatus.ERROR
+
+
+def headline(report: SuiteReport) -> str:
+    status = SuiteStatus.ERROR if _harness_failed(report) else report.status
+    return f"pipefault: {_VERDICTS[status]}"
+
+
+def reason_sentence(report: SuiteReport, escape: Escape) -> str:
+    if _harness_failed(report):
+        detail = f": {escape(report.error)}" if report.error else "."
+        return f"The harness failed, so this run proves nothing{detail}"
+    if report.status is SuiteStatus.BASELINE_INVALID:
+        return "The baseline was invalid: the run on clean input cannot be used for comparison."
+    if not report.scenarios:
+        return "No scenarios ran, so nothing was checked."
+    counts = [
+        f"{count} {status_word(status)}"
+        for status in (Status.ERROR, Status.FAILED, Status.WARNING, Status.PASSED, Status.SKIPPED)
+        if (count := sum(item.status is status for item in report.scenarios))
+    ]
+    total = len(report.scenarios)
+    return f"Of {total} scenario{'s' if total != 1 else ''}: {', '.join(counts)}."
+
+
+def status_word(status: Status) -> str:
+    return _STATUS_WORDS.get(status, status.value)
+
+
+def result_word(scenario: ScenarioResult) -> str:
+    """The scenario status, plus any skipped checks that a pass would otherwise hide."""
+    word = status_word(scenario.status)
+    skipped = sum(check.status is Status.SKIPPED for check in scenario.assertions)
+    if skipped and scenario.status is not Status.SKIPPED:
+        word += f" ({skipped} check{'s' if skipped != 1 else ''} skipped: nothing was checked)"
+    return word
+
+
+def problems(
+    checks: list[AssertionResult], failure: PipelineFailure | None, escape: Escape
+) -> list[str]:
+    """One line for the pipeline failure and for each check that did not pass."""
+    lines = []
+    if failure:
+        line = f"Pipeline failure: {escape(failure.exception_type)}"
+        if failure.location:
+            line += f" at {escape(failure.location)}"
+        if failure.message:
+            line += f": {escape(failure.message)}"
+        lines.append(line)
+    lines += [
+        f"{status_word(check.status)}: {escape(check.name)}: {escape(check.message)}"
+        for check in checks
+        if check.status is not Status.PASSED
+    ]
+    return lines
+
+
+def baseline_result(report: SuiteReport) -> str:
+    baseline = report.baseline
+    rows_out = "no output" if baseline.rows_out is None else f"{baseline.rows_out} rows out"
+    return f"{status_word(baseline.status)}. {baseline.rows_in} rows in, {rows_out}."
+
+
+def run_facts(report: SuiteReport, escape: Escape) -> list[str]:
+    versions = ", ".join(
+        f"{escape(name)} {escape(version)}" for name, version in sorted(report.versions.items())
+    )
+    return [
+        f"seed {report.seed}",
+        f"input {escape(report.input.path)}",
+        f"{report.input.rows} rows",
+        f"sha256 {escape(report.input.sha256[:12])}",
+        f"engine {escape(report.engine)}",
+        versions,
+    ]
+
+
+def render_console(report: SuiteReport) -> str:
+    lines = [headline(report), reason_sentence(report, one_line)]
+    if report.not_run:
+        lines.append(f"Did not run: {', '.join(map(one_line, report.not_run))}")
+    for scenario in report.scenarios:
+        fault = one_line(scenario.summary or scenario.type)
+        lines.append(
+            f"  {result_word(scenario)}  {one_line(scenario.id)}: {fault}."
+            f" {one_line(scenario.reason)}"
+        )
+        found = problems(scenario.assertions, scenario.pipeline_failure, one_line)
+        lines += [f"      {line}" for line in found]
+    baseline = report.baseline
+    lines.append(f"Baseline (clean input): {baseline_result(report)}")
+    if baseline.problem:
+        lines.append(f"      Problem: {one_line(baseline.problem)}")
+    found = problems(baseline.assertions, baseline.pipeline_failure, one_line)
+    lines += [f"      {line}" for line in found]
+    lines.append(", ".join(run_facts(report, one_line)))
+    return "\n".join(lines) + "\n"

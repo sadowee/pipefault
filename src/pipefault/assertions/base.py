@@ -1,0 +1,78 @@
+"""What every assertion shares."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Literal
+
+import polars as pl
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from pipefault.scenarios.base import Names, Scenario
+
+Detail = int | float | list[str]
+
+
+@dataclass(frozen=True)
+class CheckOutcome:
+    """What a check found. The runner decides what that means for the run."""
+
+    state: Literal["passed", "failed", "skipped"]
+    message: str
+    """For people. Counts and column names only, never data values."""
+    details: dict[str, Detail] = field(default_factory=dict)
+    """For machines, under the same rule."""
+
+    @classmethod
+    def passed(cls, message: str, **details: Detail) -> CheckOutcome:
+        return cls("passed", message, details)
+
+    @classmethod
+    def failed(cls, message: str, **details: Detail) -> CheckOutcome:
+        return cls("failed", message, details)
+
+    @classmethod
+    def skipped(cls, message: str) -> CheckOutcome:
+        """There was nothing to check, which is not the same as passing."""
+        return cls("skipped", message)
+
+
+class Assertion(BaseModel):
+    """A validated config entry that knows how to check the pipeline's output."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: str
+    blocking: bool = True
+    scenarios: Names | None = None
+    exclude_scenarios: Names | None = None
+
+    @model_validator(mode="after")
+    def _one_kind_of_scope(self) -> Assertion:
+        if self.scenarios is not None and self.exclude_scenarios is not None:
+            raise ValueError("use either 'scenarios' or 'exclude_scenarios', not both")
+        return self
+
+    @property
+    def name(self) -> str:
+        """How reports refer to this check, for example ``unique(customer_id)``."""
+        raise NotImplementedError
+
+    def applies_to(self, scenario: Scenario) -> bool:
+        if self.scenarios is not None:
+            return scenario.id in self.scenarios
+        if self.exclude_scenarios is not None:
+            return scenario.id not in self.exclude_scenarios
+        return self.applies_by_default(scenario)
+
+    def applies_by_default(self, scenario: Scenario) -> bool:  # noqa: ARG002
+        return True
+
+    def evaluate(self, output: pl.DataFrame, baseline: pl.DataFrame) -> CheckOutcome:
+        """Check ``output``. ``baseline`` is the output from clean input."""
+        raise NotImplementedError
+
+
+def missing_columns(frame: pl.DataFrame, columns: Iterable[str]) -> list[str]:
+    return [column for column in columns if column not in frame.columns]

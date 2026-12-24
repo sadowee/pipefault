@@ -1,0 +1,69 @@
+"""The Markdown report, written to be read as a pull request summary."""
+
+import re
+
+from pipefault.models import Status, SuiteReport, SuiteStatus
+from pipefault.reporting.console import (
+    baseline_result,
+    headline,
+    one_line,
+    problems,
+    reason_sentence,
+    result_word,
+    run_facts,
+    status_word,
+)
+
+_SPECIAL = str.maketrans(
+    {"&": "&amp;", "<": "&lt;", ">": "&gt;"} | {char: f"\\{char}" for char in "\\`*[]|~#"}
+)
+# An underscore inside a word is literal in GitHub Markdown; only the others need escaping.
+_EDGE_UNDERSCORE = re.compile(r"(?<![^\W_])_|_(?![^\W_])")
+
+
+def _escape(text: str) -> str:
+    """Make user text safe in headings, table cells and list items."""
+    return _EDGE_UNDERSCORE.sub(r"\\_", one_line(text).translate(_SPECIAL))
+
+
+def _bullets(lines: list[str]) -> list[str]:
+    return ["", *(f"- {line}" for line in lines)] if lines else []
+
+
+def render_markdown(report: SuiteReport) -> str:
+    lines = [f"## {headline(report)}", "", reason_sentence(report, _escape)]
+    if report.not_run:
+        lines += ["", f"Did not run: {', '.join(map(_escape, report.not_run))}"]
+
+    if report.scenarios:
+        lines += ["", "| Scenario | Fault injected | Result | Reason |", "|---|---|---|---|"]
+        for scenario in report.scenarios:
+            fault = scenario.type
+            if scenario.summary:
+                fault += f": {scenario.summary}"
+            cells = (
+                _escape(scenario.id),
+                _escape(fault),
+                result_word(scenario),
+                _escape(scenario.reason),
+            )
+            lines.append(f"| {' | '.join(cells)} |")
+
+    for scenario in report.scenarios:
+        if scenario.status is Status.PASSED:
+            continue
+        lines += ["", f"### {_escape(scenario.id)}: {status_word(scenario.status)}"]
+        lines += ["", _escape(scenario.reason)]
+        lines += _bullets(problems(scenario.assertions, scenario.pipeline_failure, _escape))
+
+    baseline = report.baseline
+    lines += ["", "## Baseline (clean input)", ""]
+    if report.status is SuiteStatus.BASELINE_INVALID:
+        lines += ["**The baseline was invalid.**", ""]
+    lines.append(f"Result: {baseline_result(report)}")
+    if baseline.problem:
+        lines += ["", f"Problem: {_escape(baseline.problem)}"]
+    lines += _bullets(problems(baseline.assertions, baseline.pipeline_failure, _escape))
+
+    lines += ["", " · ".join(run_facts(report, _escape))]
+    return "\n".join(lines) + "\n"

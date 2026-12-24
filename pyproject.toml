@@ -15,7 +15,7 @@ dependencies = [
     "polars>=1.30",
     "pydantic>=2.10",
     "pyyaml>=6.0.2",
-    "typer>=0.15",
+    "typer>=0.26",
 ]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
@@ -55,6 +55,8 @@ filterwarnings = ["error"]
 [tool.mypy]
 strict = true
 files = ["src", "tests"]
+mypy_path = "src"
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [tool.ruff]
