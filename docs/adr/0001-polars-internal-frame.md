@@ -1,6 +1,6 @@
 # ADR 0001: One internal dataframe, converted at the engine boundary
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 
 ## Context

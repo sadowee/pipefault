@@ -1,4 +1,6 @@
-# Faultline
+# pipefault
+
+The specification calls this project Faultline. That name is taken on PyPI, so the package, import and command are `pipefault`.
 
 A local-first tool that injects reproducible data faults into a pipeline's input, runs the user's transformation, and reports whether its data contracts still hold. It also benchmarks drift detectors.
 

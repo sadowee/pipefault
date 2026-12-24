@@ -1,6 +1,6 @@
 # Foundation design
 
-- Status: **Proposed**, awaiting the maintainer's approval
+- Status: Approved by the maintainer on 2026-12-24
 - Date: 2026-12-24
 - Based on: `PROJECT_SPEC.md`. Where this document differs, it says so in section 3.
 
@@ -70,7 +70,7 @@ These figures come from an exploratory script (seed 0). Milestone 3 must reprodu
 
 ### 3.4 Name
 
-`faultline` is taken on PyPI by a tool for silent-failure testing of AI agents, close enough to confuse people and to clash on import. The package, import and command need another name before the skeleton is written. Recommended: **`pipefault`**, which had no PyPI package and no GitHub repository with that name on 2026-12-24. Below, `<pkg>` stands for the chosen name.
+`faultline` is taken on PyPI by a tool for silent-failure testing of AI agents, close enough to confuse people and to clash on import. The package, import, command and config file are therefore called **`pipefault`**, which had no PyPI package and no GitHub repository with that name on 2026-12-24.
 
 ## 4. Public contracts
 
@@ -94,7 +94,7 @@ pipeline:
 
 run:
   seed: 42
-  output_dir: .<pkg>/runs
+  output_dir: .pipefault/runs
 
 scenarios:
   - type: duplicate_rows
@@ -132,7 +132,7 @@ A scenario with `expect: rejection` needs no assertions, because the exception i
 | Type | Settings (defaults in brackets) | Effect |
 |---|---|---|
 | `duplicate_rows` | `fraction`, `keys` [none] | Appends exact copies of sampled rows. With `keys`, samples distinct key values and copies all their rows |
-| `null_spike` | `columns`, `fraction` | Nulls the sampled rows, sampled separately for each column |
+| `null_spike` | `columns`, `fraction` | Nulls that share of each column's non-null values, sampled separately for each column. A column that is already all null is a configuration error |
 | `drop_column` | `column` | Removes it |
 | `add_column` | `column`, `value` | Adds a constant column |
 | `rename_column` | `column`, `to` | Renames it |
@@ -252,7 +252,7 @@ Each slice is one branch and one pull request: failing test, implementation, who
 
 ### Milestone 0: skeleton
 
-- **Files:** `pyproject.toml`, `src/<pkg>/__init__.py`, `src/<pkg>/cli.py` (`--version` only), `tests/unit/test_cli.py`, `.github/workflows/ci.yml`, `README.md` (status and purpose only), `LICENSE`
+- **Files:** `pyproject.toml`, `src/pipefault/__init__.py`, `src/pipefault/cli.py` (`--version` only), `tests/unit/test_cli.py`, `.github/workflows/ci.yml`, `README.md` (status and purpose only), `LICENSE`
 - **Tests:** the installed command prints its version
 - **Accepted when:** a clean virtual environment installs the package, and tests, Ruff and mypy pass locally and in CI
 
@@ -261,7 +261,7 @@ Each slice is one branch and one pull request: failing test, implementation, who
 - **Files:** `config.py`, `models.py`, `runner.py`, `loading.py`, `engines/{base,polars}.py`, `scenarios/{base,duplicates,null_spike}.py`, `assertions/{base,builtins}.py`, `reporting/{json,markdown}.py`, `demo/`, and matching tests
 - **Demo:** customer revenue from synthetic orders. A naive transform passes `not_null` and `unique` but overstates revenue when orders are duplicated, and `matches_baseline` catches it. A hardened transform passes. The demo exits 0 because it did what it set out to show.
 - **Tests:** config errors name their path; scenario properties; same seed gives the same report outside the `run` block; crash ownership (3.1, item 3); empty output is skipped, at assertion, scenario and suite level; every `matches_baseline` rule in 4.5; input file unchanged; demo end to end
-- **Accepted when:** `<pkg> demo` and `<pkg> run` work from a clean install, and exit codes 0 to 4 are each covered by a test
+- **Accepted when:** `pipefault demo` and `pipefault run` work from a clean install, and exit codes 0 to 4 are each covered by a test
 
 ### Milestone 2: full fault set and CI contract
 

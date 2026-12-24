@@ -15,7 +15,7 @@ dist/
 htmlcov/
 
 # Tool output: run reports, local Spark, code graph
-.faultline/
+.pipefault/
 spark-warehouse/
 metastore_db/
 derby.log
