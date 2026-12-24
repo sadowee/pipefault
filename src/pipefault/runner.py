@@ -58,7 +58,7 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
     sha256 = file_sha256(input_path)
 
     with import_path(base_dir):
-        transform = load_callable(config.pipeline.callable)
+        transform = load_callable(config.pipeline.callable, base_dir)
         _check_scenarios_fit(config, frame)
         pipeline = _Pipeline(
             transform, get_engine(config.pipeline.engine), base_dir, include_error_messages
