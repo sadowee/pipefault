@@ -1,0 +1,278 @@
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pipefault.models import (
+    AssertionResult,
+    BaselineResult,
+    InputInfo,
+    PipelineFailure,
+    RunInfo,
+    ScenarioResult,
+    Status,
+    SuiteReport,
+    SuiteStatus,
+)
+from pipefault.reporting import render_console, render_json, render_markdown, write_reports
+
+NASTY = "a|b\nc`d<img src=x>"
+
+
+def check(status: Status = Status.PASSED, **over: Any) -> AssertionResult:
+    values: dict[str, Any] = {
+        "name": "unique(customer_id)",
+        "type": "unique",
+        "status": status,
+        "blocking": True,
+        "message": "3 duplicate keys",
+    }
+    return AssertionResult(**(values | over))
+
+
+def scenario(
+    scenario_id: str = "duplicate_rows", status: Status = Status.PASSED, **over: Any
+) -> ScenarioResult:
+    values: dict[str, Any] = {
+        "id": scenario_id,
+        "type": "duplicate_rows",
+        "status": status,
+        "expect": "contract",
+        "reason": "all checks passed",
+        "settings": {"fraction": 0.05},
+        "rows_before": 500,
+        "summary": "appended 25 duplicate rows",
+        "assertions": [check()],
+    }
+    return ScenarioResult(**(values | over))
+
+
+def report(status: SuiteStatus = SuiteStatus.PASSED, **over: Any) -> SuiteReport:
+    values: dict[str, Any] = {
+        "run": RunInfo(id="run-1", started_at="2026-12-24T10:00:00Z", duration_seconds=1.5),
+        "status": status,
+        "seed": 42,
+        "callable": "pipelines.orders:transform",
+        "engine": "polars",
+        "input": InputInfo(
+            path="data/orders.parquet", sha256="0123456789abcdef" * 4, rows=500, columns=4
+        ),
+        "versions": {"pipefault": "0.1.0", "polars": "1.30.0"},
+        "baseline": BaselineResult(status=Status.PASSED, rows_in=500, rows_out=100),
+        "scenarios": [scenario()],
+    }
+    return SuiteReport(**(values | over))
+
+
+def failed_report() -> SuiteReport:
+    return report(
+        SuiteStatus.FAILED,
+        scenarios=[
+            scenario(
+                status=Status.FAILED,
+                reason="1 check failed",
+                assertions=[
+                    check(),
+                    check(
+                        Status.FAILED,
+                        name="matches_baseline(customer_id)",
+                        message="12 rows differ in column total",
+                    ),
+                ],
+            ),
+            scenario(
+                "nulls",
+                Status.SKIPPED,
+                reason="every check was skipped",
+                assertions=[check(Status.SKIPPED, message="no rows to check")],
+            ),
+            scenario(
+                "crash",
+                Status.FAILED,
+                reason="the pipeline raised",
+                assertions=[],
+                pipeline_failure=PipelineFailure(
+                    exception_type="KeyError", location="orders.py:12"
+                ),
+            ),
+            scenario("shuffle"),
+        ],
+    )
+
+
+def invalid_report() -> SuiteReport:
+    return report(
+        SuiteStatus.BASELINE_INVALID,
+        scenarios=[],
+        not_run=["duplicate_rows", "nulls"],
+        baseline=BaselineResult(
+            status=Status.FAILED,
+            rows_in=500,
+            rows_out=100,
+            assertions=[check(Status.FAILED)],
+            problem="two clean runs differ",
+        ),
+    )
+
+
+def table_rows(markdown: str) -> list[str]:
+    return [line for line in markdown.splitlines() if line.startswith("|")]
+
+
+def cells(row: str) -> int:
+    return len(re.findall(r"(?<!\\)\|", row)) - 1
+
+
+def test_json_is_indented_ends_with_newline_and_has_schema_version() -> None:
+    text = render_json(report())
+    assert text.endswith("}\n")
+    assert '\n  "' in text
+    assert json.loads(text)["schema_version"] == 1
+
+
+def test_json_outside_run_is_identical_and_ignores_dict_insertion_order() -> None:
+    first = report(versions={"a": "1", "b": "2"})
+    second = report(
+        versions={"b": "2", "a": "1"},
+        run=RunInfo(id="run-2", started_at="2027-01-01T00:00:00Z", duration_seconds=9.0),
+    )
+    one, two = (json.loads(render_json(r)) for r in (first, second))
+    assert one.pop("run") != two.pop("run")
+    assert json.dumps(one) == json.dumps(two)
+
+
+def test_markdown_leads_with_verdict_then_reason_then_table() -> None:
+    lines = [line for line in render_markdown(failed_report()).splitlines() if line]
+    assert lines[0].startswith("## ")
+    assert "failed" in lines[0].lower()
+    assert lines[1] == "Of 4 scenarios: 2 failed, 1 passed, 1 skipped (nothing was checked)."
+    assert lines[2] == "| Scenario | Fault injected | Result | Reason |"
+
+
+def test_markdown_details_only_scenarios_that_did_not_pass() -> None:
+    text = render_markdown(failed_report())
+    assert "### duplicate_rows: failed" in text
+    assert "matches_baseline(customer_id): 12 rows differ in column total" in text
+    assert "### nulls: skipped (nothing was checked)" in text
+    assert "no rows to check" in text
+    assert "### crash: failed" in text
+    assert "Pipeline failure: KeyError at orders.py:12" in text
+    assert "### shuffle" not in text
+    assert "3 duplicate keys" not in text
+
+
+def test_markdown_ends_with_baseline_and_run_facts() -> None:
+    text = render_markdown(report())
+    assert "Result: passed. 500 rows in, 100 rows out." in text
+    last = text.rstrip().splitlines()[-1]
+    for fact in ("seed 42", "data/orders.parquet", "500 rows", "0123456789ab", "polars 1.30.0"):
+        assert fact in last
+    assert "0123456789abc" not in last
+
+
+@pytest.mark.parametrize("render", [render_markdown, render_console])
+def test_invalid_baseline_is_stated_and_not_run_scenarios_listed(render: Any) -> None:
+    text = render(invalid_report())
+    assert "baseline was invalid" in text.lower()
+    assert re.search(r"Did not run: duplicate.{0,2}rows, nulls", text)
+    assert "two clean runs differ" in text
+    assert "3 duplicate keys" in text
+
+
+@pytest.mark.parametrize("render", [render_markdown, render_console])
+def test_harness_error_says_the_run_proves_nothing(render: Any) -> None:
+    text = render(report(SuiteStatus.ERROR, error="input file changed during the run"))
+    assert "harness failed" in text.lower()
+    assert "proves nothing" in text
+    assert "input file changed during the run" in text
+    assert "passed" not in text.splitlines()[0].lower()
+
+
+@pytest.mark.parametrize("render", [render_markdown, render_console])
+def test_skips_never_read_as_a_pass(render: Any) -> None:
+    skipped = report(
+        SuiteStatus.SKIPPED,
+        scenarios=[scenario(status=Status.SKIPPED, assertions=[check(Status.SKIPPED)])],
+    )
+    text = render(skipped)
+    assert "nothing was checked" in text.splitlines()[0]
+    partly = report(scenarios=[scenario(assertions=[check(), check(Status.SKIPPED)])])
+    assert "passed (1 check skipped: nothing was checked)" in render(partly)
+
+
+def test_warning_is_worded() -> None:
+    warned = report(
+        SuiteStatus.WARNING,
+        scenarios=[
+            scenario(status=Status.WARNING, assertions=[check(Status.WARNING, blocking=False)])
+        ],
+    )
+    text = render_markdown(warned)
+    assert "warning" in text.splitlines()[0].lower()
+    assert "- warning: unique(customer_id): 3 duplicate keys" in text
+
+
+def nasty_report() -> SuiteReport:
+    bad = check(Status.FAILED, name=f"not_null({NASTY})", message=f"nulls in {NASTY}")
+    return report(
+        SuiteStatus.FAILED,
+        scenarios=[
+            scenario(
+                NASTY,
+                Status.FAILED,
+                reason=NASTY,
+                summary=NASTY,
+                assertions=[bad],
+                pipeline_failure=PipelineFailure(
+                    exception_type=NASTY, location=NASTY, message=NASTY
+                ),
+            )
+        ],
+        input=InputInfo(path=NASTY, sha256="0" * 64, rows=1, columns=1),
+        error=NASTY,
+    )
+
+
+def test_markdown_escapes_user_text() -> None:
+    text = render_markdown(nasty_report())
+    rows = table_rows(text)
+    assert len(rows) == 3
+    assert [cells(row) for row in rows] == [4, 4, 4]
+    assert "<img" not in text
+    assert "&lt;img src=x&gt;" in text
+    assert not re.search(r"(?<!\\)`", text)
+    assert not any(line.startswith(("c\\`d", "c`d")) for line in text.splitlines())
+
+
+def test_console_is_plain_and_one_line_per_item() -> None:
+    text = render_console(failed_report())
+    lines = text.splitlines()
+    assert text.endswith("\n")
+    assert not any(line.startswith(("#", "|")) for line in lines)
+    assert sum(line.startswith("  failed") for line in lines) == 2
+    assert any(line.startswith("      failed: matches_baseline(customer_id)") for line in lines)
+    assert any("Pipeline failure: KeyError at orders.py:12" in line for line in lines)
+
+
+def test_console_strips_control_characters_from_user_text() -> None:
+    hostile = report(scenarios=[scenario("x\x1b[31m\nFAKE")])
+    text = render_console(hostile)
+    assert "\x1b" not in text
+    assert not any(line.startswith("FAKE") for line in text.splitlines())
+
+
+def test_write_reports_creates_run_directory(tmp_path: Path) -> None:
+    result = report(scenarios=[scenario(summary="café")])
+    directory = write_reports(result, tmp_path / "out")
+    assert directory == tmp_path / "out" / "run-1"
+    assert (directory / "report.json").read_text(encoding="utf-8") == render_json(result)
+    assert (directory / "report.md").read_text(encoding="utf-8") == render_markdown(result)
+
+
+def test_write_reports_never_overwrites(tmp_path: Path) -> None:
+    (tmp_path / "run-1").mkdir()
+    with pytest.raises(FileExistsError):
+        write_reports(report(), tmp_path)
+    assert list((tmp_path / "run-1").iterdir()) == []
