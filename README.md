@@ -51,14 +51,20 @@ import polars as pl
 def transform(df: pl.DataFrame) -> pl.DataFrame: ...
 ```
 
-Describe the faults and the contract in `pipefault.yaml`:
+Create a starter config, `pipefault.yaml`, beside your `pipelines` folder. This never overwrites a file:
+
+```bash
+pipefault init
+```
+
+Describe the faults and the contract in it:
 
 ```yaml
 version: 1
 
 pipeline:
   callable: pipelines.orders:transform
-  input: data/orders.parquet        # Parquet or CSV
+  input: data/orders.parquet        # Parquet or CSV test data
 
 run:
   seed: 42
@@ -67,15 +73,21 @@ scenarios:
   - type: duplicate_rows
     fraction: 0.05
 
-  - type: null_spike
-    id: missing-customers
-    columns: [customer_id]
-    fraction: 0.15
+  - type: cast_column
+    column: amount
+    to: String
     expect: rejection               # stopping with an error is the right response
+
+  - type: truncated_batch
+    keep_fraction: 0.5
 
 assertions:
   - type: unique
     columns: [customer_id]
+
+  - type: numeric_range
+    column: revenue
+    min: 0
 
   - type: matches_baseline          # duplicates must not change the result
     keys: [customer_id]
@@ -97,13 +109,35 @@ Paths and imports start from the config file's directory. Each run writes `repor
 | 3 | The pipeline fails its contract on clean input, so no faults were tried |
 | 4 | pipefault itself or its environment failed |
 
+## In CI and in pytest
+
+In GitHub Actions, `pipefault run` fails the job on a blocking failure and puts the report on the run's summary page, without a token. Start from the [example workflow](examples/github-actions/pipefault.yml) and its [guide](docs/github-actions.md).
+
+In pytest, the same suite is one test:
+
+```python
+from pipefault.testing import check_suite
+
+
+def test_orders_pipeline():
+    check_suite("pipefault.yaml")
+```
+
+It fails when `pipefault run` would. If the suite checked nothing, the test is skipped rather than passed.
+
 ## What works today
 
-- **Faults:** `duplicate_rows`, `null_spike`
-- **Checks:** `not_null`, `unique`, `matches_baseline`
-- **Dataframes:** Polars
+| | |
+|---|---|
+| **[Faults](docs/scenarios.md)** | |
+| Repeated or missing data | `duplicate_rows`, `null_spike`, `empty_batch`, `truncated_batch` |
+| Schema changes | `drop_column`, `add_column`, `rename_column`, `cast_column` |
+| Late or unordered data | `late_events`, `shuffle_rows` |
+| Changed values | `numeric_shift`, `category_shift`, `outliers` |
+| **[Checks](docs/configuration.md#how-checks-work)** | `not_null`, `unique`, `matches_baseline`, `row_count`, `column_exists`, `allowed_values`, `numeric_range`, `schema_matches` |
+| **Dataframes** | Polars |
 
-Schema changes, late events, distribution shifts, GitHub Actions summaries, drift detectors and Spark are planned. The [design](docs/superpowers/specs/2026-12-24-foundation-design.md) has the details.
+Drift detectors and Spark are planned. The [design](docs/superpowers/specs/2026-12-24-foundation-design.md) has the details.
 
 ## Limits and safety
 
