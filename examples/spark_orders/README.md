@@ -28,8 +28,7 @@ pipefault run
 Spark prints a few warnings as it starts. Then both faults pass:
 
 ```text
-pipefault: passed
-Of 2 scenarios: 2 passed.
+ PASSED  2 of 2 scenarios passed
 ```
 
 ## See it fail
@@ -37,12 +36,20 @@ Of 2 scenarios: 2 passed.
 In `pipefault.yaml`, change `hardened_revenue` to `naive_revenue` and run `pipefault run` again:
 
 ```text
-pipefault: failed
-Of 2 scenarios: 2 failed.
-  failed  duplicate_rows: Appended copies of 25 rows. 3 checks: 1 failed, 2 passed
-      failed: matches_baseline(customer_id): values differ in orders (18 rows), revenue (18 rows)
-  failed  null_spike: Set 75 values to null in column 'customer_id', changing 75 rows. 2 checks: 1 failed, 1 passed
-      failed: not_null(customer_id): null values: customer_id (1)
+ FAILED  2 of 2 scenarios failed
+ pipelines.revenue:naive_revenue on orders.parquet
+
+ ✓ passed   clean input     500 rows in, 40 rows out
+
+ ✗ failed   duplicate_rows  Appended copies of 25 rows
+              ✗ failed   matches_baseline(customer_id): values differ in orders (18 rows), revenue (18 rows)
+              ✓ passed   2 other checks
+
+ ✗ failed   null_spike      Set 75 values to null in column 'customer_id', changing 75 rows
+              ✗ failed   not_null(customer_id): null values: customer_id (1)
+              ✓ passed   1 other check
+
+ 2 failed
 ```
 
 When 25 orders arrive twice, every customer is still unique and none is missing, so the ordinary checks pass. But 18 customers now have the wrong revenue. Only the comparison with the clean result notices.

@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- `pipefault run`, `demo` and `init` are easier to read: the verdict comes first, each problem is under the fault that caused it, and a terminal shows results in colour. `NO_COLOR` turns colour off, and piped output stays plain text.
+- The wording of that output changed. A script that searches it should read `report.json` instead, which did not change.
+
 ## 0.2.2 (2026-12-25)
 
 - Security fixes, from a review of the whole project:

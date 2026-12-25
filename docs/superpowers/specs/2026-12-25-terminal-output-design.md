@@ -22,19 +22,19 @@ The maintainer ran the demo and could barely tell whether anything passed. The v
  FAILED  1 of 2 scenarios failed
  pipelines.orders:transform on data/orders.parquet
 
- ✓ passed   clean input      100 rows in, 10 rows out
+ ✓ passed   clean input     100 rows in, 10 rows out
 
- ✗ failed   duplicate_rows   Appended copies of 5 rows
+ ✗ failed   duplicate_rows  Appended copies of 5 rows
               ✗ failed   matches_baseline(customer_id): values differ in revenue (4 rows)
               ✓ passed   1 other check
 
- ✓ passed   cast_column      Converted column 'amount' from Float64 to String
+ ✓ passed   cast_column     Converted column 'amount' from Float64 to String
               rejected the faulted input with InvalidOperationError, as expected
               InvalidOperationError at pipelines/orders.py:6
 
  1 failed, 1 passed
- Report   .pipefault/runs/20261225T224951Z-880208/report.md
- seed 42, 100 rows, sha256 03192a6627fc, engine polars, polars 2.2.0, ...
+ seed 42, input data/orders.parquet, 100 rows, sha256 03192a6627fc, engine polars, ...
+ Report  .pipefault/runs/20261225T224951Z-880208/report.md
 ```
 
 | Result | Badge | Mark and word | Colour |
@@ -51,6 +51,7 @@ The maintainer ran the demo and could barely tell whether anything passed. The v
 - Drift checks, when there are any, get a section of their own after the faults, in the same style.
 - A pass whose output differs from the clean run still says so.
 - Names stand out. Settings, versions and file paths are dimmed.
+- A passed scenario with nothing more to say takes one line.
 
 ## Rules
 
@@ -72,7 +73,7 @@ For the layout itself, the maintainer chose a checklist over boxes and a table o
 ## How
 
 - Rich does the colour, alignment and wrapping. Typer already installs it, but we would now use it directly, so it becomes a named dependency. Nothing new is downloaded.
-- `reporting/console.py` keeps building the text. `render_console(report)` still returns plain text, for the pytest helper; the command prints the same content in colour.
+- `reporting/console.py` keeps building the text. `render_console(report)` still returns plain text, for the pytest helper, and leaves the marks out because pytest may print where they do not exist; the command prints the same content in colour.
 - The Markdown report shares wording helpers with the console. Its output must stay the same, byte for byte.
 - README, the Spark example and the guides quote the new output.
 - Released as 0.3.0, because anyone who searches the console text in a script has to adjust. `report.json` is the stable way to read results.
