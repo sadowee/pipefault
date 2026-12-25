@@ -184,7 +184,7 @@ It runs on a small Spark on your own computer, which needs Java 17 or 21. Instal
 pip install "pipefault[spark]"
 ```
 
-Try the [Spark example](examples/spark_orders). The [Databricks guide](docs/databricks-guide.md) shows how to move logic out of a notebook to test it, and what a local test cannot prove. pipefault never connects to a workspace, and we have not run the example in one.
+Try the [Spark example](examples/spark_orders). The [Databricks guide](docs/databricks-guide.md) shows how to move logic out of a notebook to test it, and what a local test cannot prove. pipefault never connects to a workspace. The example's functions also gave the right results in one, on serverless compute.
 
 ## How it works
 
