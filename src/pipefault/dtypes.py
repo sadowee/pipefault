@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Annotated
 
 import polars as pl
@@ -73,7 +74,7 @@ def fit_values(values: Sequence[Scalar], dtype: pl.DataType) -> pl.Series | None
     if kinds == {"true/false"} and isinstance(dtype, pl.Boolean):
         return pl.Series(values, dtype=dtype)
     if kinds == {"number"} and dtype.is_numeric():
-        held = [pl.Series([value]).cast(dtype, strict=False) for value in values]
+        held = [_convert(value, dtype) for value in values]
         kept = [s for s, value in zip(held, values, strict=True) if _same_number(s, value)]
         return pl.concat([pl.Series(dtype=dtype), *kept])
     return None
@@ -86,10 +87,19 @@ def kind_of(value: Scalar) -> str:
     return "true/false" if isinstance(value, bool) else "number"
 
 
+def _convert(value: Scalar, dtype: pl.DataType) -> pl.Series:
+    if isinstance(dtype, pl.Decimal):
+        # As text: Polars 1.30 cuts digits off a float, and a large one raises.
+        return pl.Series([format(Decimal(str(value)), "f")]).cast(dtype, strict=False)
+    return pl.Series([value]).cast(dtype, strict=False)
+
+
 def _same_number(held: pl.Series, value: Scalar) -> bool:
     actual = held.item()
     if actual is None or not math.isfinite(actual):
         return False
+    if isinstance(actual, Decimal):
+        return actual == Decimal(str(value))
     if isinstance(value, float):
         rounds = held.dtype.is_float() and held.dtype != pl.Float64
         return rounds or float(actual) == value

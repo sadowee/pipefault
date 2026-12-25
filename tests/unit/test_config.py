@@ -188,3 +188,48 @@ def test_yaml_null_counts_as_a_setting(tmp_path: Path, invalid: str) -> None:
     (scenario,) = load_config(write(tmp_path, text)).config.scenarios
 
     assert scenario.model_dump()["invalid"] == "null"
+
+
+@pytest.mark.parametrize(
+    ("check", "where", "why"),
+    [
+        ("{type: schema_matches, columns: {id: Int46}}", "assertions[0].columns.id", "unknown"),
+        ("{type: allowed_values, column: a, values: [2026-01-01]}", "assertions[0].values[0]", "q"),
+        ("{type: allowed_values, column: a, values: [1, a]}", "assertions[0].values", "one kind"),
+        ("{type: numeric_range, column: a, max: .inf}", "assertions[0].max", "finite"),
+        ("{type: numeric_range, column: a}", "assertions[0]", "'min', 'max' or both"),
+        ("{type: row_count, min: 0}", "assertions[0].min", "greater than or equal to 1"),
+    ],
+)
+def test_check_settings_are_validated(tmp_path: Path, check: str, where: str, why: str) -> None:
+    text = f"{VALID[: VALID.index('assertions:')]}assertions:\n  - {check}\n"
+
+    with pytest.raises(ConfigError, match=why) as caught:
+        load_config(write(tmp_path, text))
+
+    assert caught.value.path == where
+
+
+@pytest.mark.parametrize("number", ["1e-9", "1E-9", "1.0e-9", "1.e-9", ".1e-8", "+1e-9"])
+def test_numbers_can_be_written_with_an_exponent(tmp_path: Path, number: str) -> None:
+    """YAML 1.1, which PyYAML follows, reads 1e-9 as text."""
+    keys = "    keys: [customer_id]"
+    text = VALID.replace(keys, f"{keys}\n    relative_tolerance: {number}")
+
+    check = load_config(write(tmp_path, text)).config.assertions[2]
+
+    assert check.model_dump()["relative_tolerance"] == 1e-9
+
+
+@pytest.mark.parametrize(
+    ("written", "value"),
+    [("1.5e9", 1.5e9), ("-2e3", -2000.0), ("-.5E+3", -500.0), ('"1e5"', "1e5"), ("1e", "1e")],
+)
+def test_exponents_in_a_list_of_values(tmp_path: Path, written: str, value: object) -> None:
+    check = f"  - {{type: allowed_values, column: a, values: [{written}]}}\n"
+
+    config = load_config(
+        write(tmp_path, f"{VALID[: VALID.index('assertions:')]}assertions:\n{check}")
+    ).config
+
+    assert config.assertions[0].model_dump()["values"] == (value,)

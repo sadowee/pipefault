@@ -1,12 +1,11 @@
 """Who gets the blame, and what counts as a pass (design section 4.4)."""
 
 import json
-import sys
 
 import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
-from tests.conftest import ORDERS, MakeProject, Project
+from tests.conftest import CHECKS, ORDERS, MakeProject, Project
 
 from pipefault.config import load_config
 from pipefault.errors import ConfigError
@@ -299,10 +298,11 @@ def test_other_scenarios_do_not_change_what_a_scenario_injects(make_project: Mak
     nulls = "  - {type: null_spike, columns: [amount], fraction: 0.2}"
 
     def last_input(scenarios: str) -> pl.DataFrame:
-        project = make_project(scenarios=scenarios)
+        project = make_project(
+            "df.write_parquet(__file__ + '.input')\nreturn df", scenarios=scenarios
+        )
         run(project)
-        frame: pl.DataFrame = sys.modules[project.module].calls[-1]
-        return frame
+        return pl.read_parquet(project.root / f"{project.module}.py.input")
 
     alone = last_input(duplicate)
 
@@ -391,3 +391,23 @@ def test_a_crash_inside_a_library_points_at_the_users_line(make_project: MakePro
 
     assert failure is not None
     assert failure.location == f"{project.module}.py:8"
+
+
+def test_a_fault_that_changes_a_type_is_a_finding(make_project: MakeProject) -> None:
+    """A check that cannot compare the new type must fail, not break down."""
+    cast = "  - {type: cast_column, column: amount, to: String}"
+    checks = "\n  - {type: numeric_range, column: amount, min: 0}\n"
+
+    report = run(make_project(scenarios=cast, assertions=checks))
+
+    assert only(report).assertions[0].status == Status.FAILED
+    assert report.exit_code == 1
+
+
+def test_only_a_row_count_notices_an_empty_batch(make_project: MakeProject) -> None:
+    scenario, minimum = "  - {type: empty_batch}", "  - {type: row_count, min: 1}\n"
+
+    unnoticed = run(make_project(scenarios=scenario))
+    noticed = run(make_project(scenarios=scenario, assertions=CHECKS + minimum))
+
+    assert (unnoticed.status, noticed.status) == (SuiteStatus.SKIPPED, SuiteStatus.FAILED)
