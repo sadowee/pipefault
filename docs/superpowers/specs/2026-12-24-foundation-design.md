@@ -265,7 +265,7 @@ Each slice is one branch and one pull request: failing test, implementation, who
 
 ### Milestone 2: full fault set and CI contract
 
-- **Files:** `scenarios/{schema,events,distribution,outliers,batch}.py`, remaining assertions, `reporting/github.py`, `init` command, `pytest_plugin.py`, `docs/{configuration,scenarios,github-actions}.md`, example workflow
+- **Files:** `scenarios/{schema,events,distribution,outliers,batch}.py`, remaining assertions, `reporting/github.py`, `init` command, `testing.py` (the pytest helper), `docs/{configuration,scenarios,github-actions}.md`, example workflow
 - **Scenarios:** `drop_column`, `add_column`, `rename_column`, `cast_column`, `late_events`, `shuffle_rows`, `numeric_shift`, `category_shift`, `outliers`, `empty_batch`, `truncated_batch`
 - **Assertions:** `row_count` (min and max), `column_exists`, `allowed_values`, `numeric_range`, `schema_matches`
 - **Tests:** shared property suite over every scenario; summary written to a fake `GITHUB_STEP_SUMMARY`; pytest and CLI agree
