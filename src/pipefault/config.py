@@ -14,8 +14,11 @@ from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.assertions.builtins import NotNull, Unique
 from pipefault.errors import ConfigError
 from pipefault.scenarios.batch import EmptyBatch, TruncatedBatch
+from pipefault.scenarios.distribution import CategoryShift, NumericShift
 from pipefault.scenarios.duplicates import DuplicateRows
+from pipefault.scenarios.events import LateEvents, ShuffleRows
 from pipefault.scenarios.null_spike import NullSpike
+from pipefault.scenarios.outliers import Outliers
 from pipefault.scenarios.schema import AddColumn, CastColumn, DropColumn, RenameColumn
 
 # These unions are the registries: a new scenario or assertion is added here.
@@ -26,6 +29,11 @@ AnyScenario = Annotated[
     | AddColumn
     | RenameColumn
     | CastColumn
+    | LateEvents
+    | ShuffleRows
+    | NumericShift
+    | CategoryShift
+    | Outliers
     | EmptyBatch
     | TruncatedBatch,
     Field(discriminator="type"),

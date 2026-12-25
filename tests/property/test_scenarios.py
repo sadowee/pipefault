@@ -16,8 +16,11 @@ from pipefault.config import AnyScenario
 from pipefault.errors import ConfigError
 from pipefault.scenarios.base import Injection, Scenario, scenario_rng
 from pipefault.scenarios.batch import EmptyBatch, TruncatedBatch
+from pipefault.scenarios.distribution import CategoryShift, NumericShift
 from pipefault.scenarios.duplicates import DuplicateRows
+from pipefault.scenarios.events import LateEvents, ShuffleRows
 from pipefault.scenarios.null_spike import NullSpike
+from pipefault.scenarios.outliers import Outliers
 from pipefault.scenarios.schema import AddColumn, CastColumn, DropColumn, RenameColumn
 
 SCENARIOS: list[Scenario] = [
@@ -32,6 +35,13 @@ SCENARIOS: list[Scenario] = [
     CastColumn(id="cast_invalid_to_null", column="value", to="Int64", invalid="null"),
     EmptyBatch(),
     TruncatedBatch(keep_fraction=0.5),
+    LateEvents(column="at", delay="2d", fraction=0.3),
+    ShuffleRows(),
+    NumericShift(column="reading", shift_std=1),
+    NumericShift(id="scale_whole_numbers", column="count", scale=2),
+    CategoryShift(column="group", to="z", fraction=0.3),
+    Outliers(column="reading", fraction=0.3),
+    Outliers(id="outliers_whole_numbers", column="count", fraction=0.3),
 ]
 
 SCHEMA = pl.Schema(
@@ -113,7 +123,11 @@ def test_scenario_promises(scenario: Scenario, frame: pl.DataFrame, seed: int) -
     assert first.rows_affected >= 1
     if first.frame.height == frame.height:
         untouched = [c for c in frame.columns if c not in first.columns_affected]
-        assert_frame_equal(first.frame.select(untouched), frame.select(untouched))
+        assert_frame_equal(
+            first.frame.select(untouched),
+            frame.select(untouched),
+            check_row_order=scenario.type != "shuffle_rows",  # changes order and nothing else
+        )
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.id)
