@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import importlib
 import sys
+import sysconfig
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import cache
+from importlib.machinery import PathFinder
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -39,8 +42,12 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-# Setting these aside would break the running program, so they win over a project's own module.
-_ALWAYS_KEPT = sys.stdlib_module_names | {"__main__", "pipefault"}
+# pipefault shares these with the user's code, and the compiled ones cannot be loaded twice.
+_ALWAYS_KEPT = {"__main__", "pipefault", "numpy", "polars", "pydantic", "pydantic_core"}
+# Windows keeps the compiled part of the standard library in DLLs.
+_STANDARD_LIBRARY = tuple(
+    path.resolve() for path in (Path(sysconfig.get_path("stdlib")), Path(sys.base_prefix, "DLLs"))
+)
 
 
 @contextmanager
@@ -48,46 +55,91 @@ def import_path(directory: Path) -> Iterator[None]:
     """Let the user's code be imported, and import its own modules, from ``directory``.
 
     The aim is to run the code that a new process would run. Python caches modules by name, so
-    modules imported earlier from another place, under a name this project uses, are set aside
-    during the run. The project's own modules are taken out after it.
+    a module imported earlier can hide one of this project, or be tied to a module that does.
+    Only installed packages are therefore kept. Everything else is set aside during the run and
+    imported afresh, and what the run imported is taken out after it.
+
+    Known differences from a new process: folders that the caller added to ``sys.path`` stay, but
+    those with tests in them come last; modules without a file, such as a test's stub, stay; an
+    installed package keeps any project module it imported earlier; and a project module named
+    after one of the standard library, such as ``statistics.py``, is ignored if Python had
+    already imported the standard one.
 
     Raises ``ConfigError`` afterwards if Python still used another project's file.
     """
     entry, directory = str(directory), directory.resolve()
     path = sys.path[:]
-    aside = _take_out(_clashing(directory))
-    before = set(sys.modules)
-    sys.path.insert(0, entry)
     importlib.invalidate_caches()
+    aside = _take_out_uninstalled(directory)
+    sys.path[:] = [entry, *sorted(path, key=_holds_tests)]
     try:
         yield
         _refuse_foreign_modules(directory)
     finally:
         sys.path[:] = path
-        new = [(name, module) for name, module in sys.modules.items() if name not in before]
-        own = _take_out([name for name, module in new if _belongs_to(module, directory)])
-        for name, module in own.items():
-            # A parent imported before the run would still offer the old module by attribute.
+        _take_out_uninstalled(directory)
+        for name, module in aside.items():
+            sys.modules[name] = module
             parent, _, child = name.rpartition(".")
-            if parent in sys.modules and _attribute(sys.modules[parent], child) is module:
-                delattr(sys.modules[parent], child)
-        sys.modules.update(aside)
+            if parent in sys.modules and parent not in aside:
+                setattr(sys.modules[parent], child, module)
 
 
-def _take_out(names: list[str]) -> dict[str, ModuleType]:
-    return {name: sys.modules.pop(name) for name in names}
+def _holds_tests(folder: str) -> bool:
+    return any(any(Path(folder).glob(name)) for name in ("conftest.py", "test_*.py", "*_test.py"))
 
 
-def _clashing(directory: Path) -> list[str]:
-    """Imported modules that hide a file of this project, with the rest of their package."""
-    tops = {name.partition(".")[0] for name, _ in _foreign_modules(directory)}
-    return [name for name in sys.modules if name.partition(".")[0] in tops]
+def _take_out_uninstalled(directory: Path) -> dict[str, ModuleType]:
+    """Remove the modules that a new process would import again for this project."""
+    offered = {
+        top
+        for top in {name.partition(".")[0] for name in sys.modules}
+        if top not in sys.stdlib_module_names and _own_file(top, directory)
+    }
+    taken = {
+        name: module
+        for name, module in list(sys.modules.items())
+        if (top := name.partition(".")[0]) not in _ALWAYS_KEPT
+        and (top in offered or not _is_installed(name, module, directory))
+    }
+    for name in taken:
+        del sys.modules[name]
+    for name, module in taken.items():
+        # A parent that stays would still offer the module by attribute.
+        parent, _, child = name.rpartition(".")
+        if parent in sys.modules and _attribute(sys.modules[parent], child) is module:
+            delattr(sys.modules[parent], child)
+    return taken
+
+
+def _is_installed(name: str, module: ModuleType, directory: Path) -> bool:
+    """From the standard library or a site-packages folder, so the same for every project."""
+    places = _places(module)
+    if not places:  # built in, or an object that code put in place of a module
+        return _own_file(name, directory) is None
+    return any(_holds_installed(place.parent, directory) for place in places)
+
+
+@cache  # hundreds of modules share a few folders
+def _holds_installed(folder: Path, directory: Path) -> bool:
+    folder = folder.resolve()
+    if any(folder.is_relative_to(library) for library in _STANDARD_LIBRARY):
+        return True
+    parts = (folder.relative_to(directory) if folder.is_relative_to(directory) else folder).parts
+    return "site-packages" in parts or "dist-packages" in parts
 
 
 def _refuse_foreign_modules(directory: Path) -> None:
-    # A module without a file may be the project's own, replaced by an object.
-    for name, file in _foreign_modules(directory):
-        if file:
+    """A package anywhere on the path beats a folder of this project without __init__.py."""
+    for name, module in list(sys.modules.items()):
+        file = _attribute(module, "__file__")
+        if (
+            isinstance(file, str)
+            and name.partition(".")[0] not in _ALWAYS_KEPT
+            and not _is_installed(name, module, directory)
+            and not _real(file).is_relative_to(directory)
+            and (_own_file(name, directory) or _has_code(directory.joinpath(*name.split("."))))
+        ):
             raise ConfigError(
                 f"Python imported a module named '{name}' from outside this project instead of "
                 "the project's own; rename it, or add an __init__.py to its folder",
@@ -95,35 +147,30 @@ def _refuse_foreign_modules(directory: Path) -> None:
             )
 
 
-def _foreign_modules(directory: Path) -> Iterator[tuple[str, str | None]]:
-    """Modules from elsewhere whose name fits a file of this project, and their own file."""
-    for name, module in list(sys.modules.items()):
-        own = _own_file(name, directory)
-        if not own or name.partition(".")[0] in _ALWAYS_KEPT or _belongs_to(module, directory):
-            continue
-        file = _attribute(module, "__file__")
-        if not file or Path(file).resolve() != own.resolve():
-            yield name, file
-
-
 def _own_file(module_name: str, directory: Path) -> Path | None:
-    path = directory.joinpath(*module_name.split("."))
-    candidates = (path / "__init__.py", path.parent / f"{path.name}.py")
-    return next((file for file in candidates if file.is_file()), None)
+    """The file this project has for a module, by Python's own rules."""
+    folder = directory.joinpath(*module_name.split(".")[:-1])
+    spec = PathFinder.find_spec(module_name, [str(folder)])
+    return _real(spec.origin) if spec and spec.origin else None
 
 
-def _belongs_to(module: ModuleType, directory: Path) -> bool:
+def _has_code(folder: Path) -> bool:
+    return any(folder.glob("*.py"))
+
+
+def _places(module: ModuleType) -> list[Path]:
     # A folder without __init__.py has no file, only the paths it covers.
     try:
-        places = [_attribute(module, "__file__"), *(_attribute(module, "__path__") or ())]
+        found = [_attribute(module, "__file__"), *(_attribute(module, "__path__") or ())]
     except Exception:  # not a list of paths, so not from a folder
-        return False
-    return any(
-        isinstance(place, str)
-        and Path(place).resolve().is_relative_to(directory)
-        and "site-packages" not in Path(place).parts
-        for place in places
-    )
+        return []
+    return [Path(place) for place in found if isinstance(place, str)]
+
+
+def _real(file: str) -> Path:
+    """Resolve the folder but not the file, so a link belongs to the project that has it."""
+    path = Path(file)
+    return path.parent.resolve() / path.name
 
 
 def _attribute(module: ModuleType, name: str) -> Any:
@@ -143,12 +190,14 @@ def load_callable(spec: str, base_dir: Path) -> Callable[..., Any]:
         raise ConfigError(
             f"importing '{module_name}' raised {type(error).__name__}: {error}", _CALLABLE
         ) from error
-    except (Exception, SystemExit) as error:
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:  # sys.exit(), pytest.skip() and panics are not Exceptions
         raise ConfigError(
             f"importing '{module_name}' raised {type(error).__name__}", _CALLABLE
         ) from error
     own = _own_file(module_name, base_dir)
-    if own and own.resolve() != Path(module.__file__ or "").resolve():
+    if own and own != _real(_attribute(module, "__file__") or ""):
         raise ConfigError(
             f"Python already imported another module named '{module_name}'; rename one of them",
             _CALLABLE,

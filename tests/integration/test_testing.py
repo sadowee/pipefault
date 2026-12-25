@@ -21,6 +21,16 @@ def exit_code(project: Project) -> int:
     return CliRunner().invoke(cli.app, ["run", "--config", str(project.config)]).exit_code
 
 
+def run_pytest(directory: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *options],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 def test_a_passing_suite_passes_and_returns_the_report(make_project: MakeProject) -> None:
     project = make_project()
 
@@ -119,13 +129,7 @@ def test_pytest_output_does_not_quote_data(tmp_path: Path) -> None:
         "from pipefault.testing import check_suite\n\ndef test_it():\n    check_suite()\n"
     )
 
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "test_suite.py"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_pytest(tmp_path)
 
     assert result.returncode == 1, result.stdout
     assert "Configuration error" in result.stdout
@@ -184,13 +188,52 @@ def test_a_helper_the_test_file_imported_does_not_replace_the_projects_own(tmp_p
         "def test_it():\n    check_suite('two/pipefault.yaml')\n"
     )
 
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "test_suite.py"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_pytest(tmp_path)
 
     assert result.returncode == 1, result.stdout
     assert "duplicated key" in result.stdout
+
+
+def write_ids_project(directory: Path, scenario: str) -> None:
+    (directory / "ids.csv").write_text("id\n1\n2\n")
+    (directory / "pipefault.yaml").write_text(
+        "version: 1\npipeline: {callable: 'jobs:transform', input: ids.csv}\n"
+        f"scenarios: [{scenario}]\nassertions: [{{type: unique, columns: [id]}}]\n"
+    )
+
+
+def test_a_test_helper_does_not_replace_the_projects_own(tmp_path: Path) -> None:
+    """tests/helpers.py is inside the project, but it is not what the project imports."""
+    write_ids_project(tmp_path, "{type: duplicate_rows, fraction: 0.5}")
+    (tmp_path / "helpers.py").write_text("def clean(df):\n    return df\n")
+    (tmp_path / "jobs.py").write_text(
+        "from helpers import clean\n\ndef transform(df):\n    return clean(df)\n"
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/helpers.py").write_text("def clean(df):\n    return df.unique('id')\n")
+    (tmp_path / "tests/test_suite.py").write_text(
+        "import helpers\nfrom pipefault.testing import check_suite\n\n"
+        "def test_it():\n    check_suite()\n"
+    )
+
+    result = run_pytest(tmp_path)
+
+    assert result.returncode == 1, result.stdout
+    assert "duplicated key" in result.stdout
+
+
+def test_a_warning_is_not_a_rejection(tmp_path: Path) -> None:
+    """pytest can turn warnings into errors, and pipefault run does not."""
+    write_ids_project(tmp_path, "{type: duplicate_rows, fraction: 0.5, expect: rejection}")
+    (tmp_path / "jobs.py").write_text(
+        "import warnings\n\ndef transform(df):\n    if df.height > 2:\n"
+        "        warnings.warn('odd input')\n    return df\n"
+    )
+    (tmp_path / "test_suite.py").write_text(
+        "from pipefault.testing import check_suite\n\ndef test_it():\n    check_suite()\n"
+    )
+
+    result = run_pytest(tmp_path, "-W", "error")
+
+    assert result.returncode == 1, result.stdout
+    assert "expected to reject" in result.stdout
