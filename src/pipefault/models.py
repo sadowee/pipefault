@@ -109,7 +109,7 @@ class DriftObservation(DriftResult):
     """A comparison with a faulted input, which cannot affect the run."""
 
     noticed: bool | None
-    """None if either comparison was not possible, or the clean input already drifts."""
+    """None if there is no telling, for example because the clean input already drifts."""
 
 
 class ScenarioResult(_Result):

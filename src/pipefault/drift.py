@@ -66,25 +66,36 @@ class DriftChecks:
         results = []
         for (check, column), before in zip(self._each(), clean, strict=True):
             facts = _compare(check, self.reference, faulted, column)
-            # If the clean input already drifts, or might, then the fault proves nothing.
-            judged = (before.outcome is Outcome.NO_DRIFT or self._same_data) and facts[
-                "outcome"
-            ] in (Outcome.DRIFT, Outcome.NO_DRIFT)
+            clean_outcome = Outcome.NO_DRIFT if self._same_data else before.outcome
             results.append(
                 DriftObservation(
                     **_identity(check, column),
                     **facts,
-                    noticed=facts["outcome"] is Outcome.DRIFT if judged else None,
+                    noticed=_noticed(clean_outcome, facts["outcome"]),
                 )
             )
         return results
 
     @cached_property
     def _same_data(self) -> bool:
-        return self.reference.equals(self.clean)
+        if set(self.reference.columns) != set(self.clean.columns):
+            return False
+        return self.reference.equals(self.clean.select(self.reference.columns))
 
     def _each(self) -> Iterator[tuple[AnyDriftCheck, str]]:
         return ((check, column) for check in self.config.checks for column in check.columns)
+
+
+def _noticed(clean: Outcome | None, faulted: Outcome | None) -> bool | None:
+    """Whether the fault caused an alarm, or None if there is no telling.
+
+    If the clean input already drifts, or might, then an alarm proves nothing about the fault.
+    """
+    if faulted is Outcome.DRIFT and clean in (Outcome.NO_DRIFT, Outcome.NOT_COMPARED):
+        return True
+    if faulted is Outcome.NO_DRIFT and clean is Outcome.NO_DRIFT:
+        return False
+    return None
 
 
 def _identity(check: AnyDriftCheck, column: str) -> dict[str, Any]:

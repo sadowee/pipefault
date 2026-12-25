@@ -10,6 +10,7 @@ from tests.conftest import CHECKS, MakeProject, Project
 from typer.testing import CliRunner
 
 from pipefault import cli
+from pipefault.assertions.builtins import NotNull
 from pipefault.config import load_config
 from pipefault.detectors.ks import KS
 from pipefault.errors import ConfigError
@@ -117,13 +118,13 @@ def test_too_few_rows_is_not_a_pass(make_project: MakeProject) -> None:
 
 
 def test_comparing_the_input_with_itself_checks_nothing(make_project: MakeProject) -> None:
-    shift = "  - {type: numeric_shift, column: amount, shift_std: 2}"
+    shift = "  - {type: numeric_shift, column: amount, shift_std: 2}\n" + KEEP
     report = run(drift_project(make_project, reference=SAME, scenarios=shift))
 
     result = only(report)
     assert (result.status, result.outcome) == (Status.SKIPPED, "not_compared")
     assert "same data" in result.message
-    assert report.scenarios[0].drift[0].noticed is True
+    assert [scenario.drift[0].noticed for scenario in report.scenarios] == [True, False]
 
 
 FAULTS = """  - {type: numeric_shift, column: amount, shift_std: 2}
@@ -306,3 +307,129 @@ def test_column_names_are_escaped(make_project: MakeProject) -> None:
     assert "<img>" not in markdown
     assert "@octocat" not in markdown
     assert "a|b" not in markdown
+
+
+def test_a_test_that_checked_nothing_is_skipped_even_if_the_input_drifted(
+    make_project: MakeProject,
+) -> None:
+    project = drift_project(make_project, "return df.head(0)", frame=MOVED)
+
+    with (
+        pytest.warns(PipefaultWarning, match="above"),
+        pytest.raises(pytest.skip.Exception, match="nothing was checked"),
+    ):
+        check_suite(project.config)
+
+
+def test_a_crash_on_a_faulted_input_is_shown(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compare = KS._compare
+
+    def crash(self: KS, reference: pl.DataFrame, current: pl.DataFrame, column: str) -> Any:
+        if current.height < 400:
+            raise ZeroDivisionError
+        return compare(self, reference, current, column)
+
+    monkeypatch.setattr(KS, "_compare", crash)
+    project = drift_project(
+        make_project, scenarios="  - {type: truncated_batch, keep_fraction: 0.5}"
+    )
+    report = run(project)
+
+    assert (report.status, report.scenarios[0].drift[0].noticed) == (SuiteStatus.PASSED, None)
+    assert "no answer from ks(amount) (could not run)" in render_console(report)
+    assert "| ks(amount) (could not run) |" in render_markdown(report)
+    with pytest.warns(PipefaultWarning, match="could not run"):
+        check_suite(project.config)
+
+
+def test_ids_that_a_fault_empties_are_noticed(make_project: MakeProject) -> None:
+    """Clean ids have no values in common, so only the fault gives an answer."""
+    ids = [f"id-{i}" for i in range(400)]
+    report = run(
+        drift_project(
+            make_project,
+            checks="    - {type: psi, columns: [id]}\n",
+            reference=REFERENCE.with_columns(id=pl.Series(ids)),
+            frame=SAME.with_columns(id=pl.Series(ids[::-1])),
+            scenarios="  - {type: null_spike, columns: [id], fraction: 0.5}\n" + KEEP,
+        )
+    )
+
+    assert only(report).outcome == "not_compared"
+    assert [scenario.drift[0].noticed for scenario in report.scenarios] == [True, None]
+
+
+def test_nothing_is_noticed_if_the_clean_input_has_too_little_data(
+    make_project: MakeProject,
+) -> None:
+    report = run(drift_project(make_project, reference=REFERENCE.head(6), scenarios=FAULTS))
+
+    assert only(report).outcome == "not_enough_data"
+    assert {scenario.drift[0].noticed for scenario in report.scenarios} == {None}
+
+
+def test_the_same_data_with_its_columns_reordered_checks_nothing(
+    make_project: MakeProject,
+) -> None:
+    report = run(drift_project(make_project, reference=SAME.select(SAME.columns[::-1])))
+
+    assert "same data" in only(report).message
+    with pytest.warns(PipefaultWarning, match="same data"):
+        check_suite(drift_project(make_project, reference=SAME).config)
+
+
+def test_a_harness_error_wins_over_drift(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evaluate = NotNull.evaluate
+
+    def crash_under_a_fault(self: NotNull, output: pl.DataFrame, baseline: pl.DataFrame) -> Any:
+        if not output.equals(MOVED):
+            raise ZeroDivisionError
+        return evaluate(self, output, baseline)
+
+    monkeypatch.setattr(NotNull, "evaluate", crash_under_a_fault)
+    report = run(
+        drift_project(
+            make_project,
+            checks=BLOCKING,
+            frame=MOVED,
+            assertions="\n  - {type: not_null, columns: [amount]}",
+        )
+    )
+
+    assert (report.baseline.status, only(report).status) == (Status.PASSED, Status.FAILED)
+    assert report.scenarios[0].status is Status.ERROR
+    assert report.exit_code == 4
+
+
+def test_a_baseline_warning_is_kept_when_drift_passes(make_project: MakeProject) -> None:
+    warning = CHECKS + "\n  - {type: row_count, min: 1000, blocking: false}"
+    report = run(drift_project(make_project, assertions=warning))
+
+    assert (only(report).status, report.status) == (Status.PASSED, SuiteStatus.WARNING)
+
+
+def test_names_and_paths_are_safe_to_show(make_project: MakeProject) -> None:
+    name = "a\\x1b[31m\\nb"
+    column = "a\x1b[31m\nb"
+    project = drift_project(
+        make_project,
+        checks=f'    - {{type: ks, columns: ["{name}"]}}\n',
+        reference=REFERENCE.rename({"amount": column}),
+        frame=SAME.rename({"amount": column}),
+    )
+    outside = project.root.parent / f"{project.root.name}<b>.parquet"
+    (project.root / "reference.parquet").rename(outside)
+    text = project.config.read_text()
+    project.config.write_text(text.replace("reference.parquet", str(outside)))
+
+    report = run(project)
+
+    assert report.drift is not None
+    assert report.drift.reference.path == outside.name
+    assert "\x1b" not in render_console(report) + render_markdown(report)
+    assert "[31m\nb" not in render_console(report)
+    assert "<b>" not in render_markdown(report)

@@ -115,7 +115,11 @@ def drift_word(check: DriftCheckResult) -> str:
 
 def noticed_by(scenario: ScenarioResult, noticed: bool | None, escape: Escape) -> str:
     """The detectors that noticed the fault, that did not, or, for None, that cannot tell."""
-    return ", ".join(escape(d.name) for d in scenario.drift if d.noticed is noticed)
+    return ", ".join(
+        escape(d.name) + (" (could not run)" if d.outcome is None else "")
+        for d in scenario.drift
+        if d.noticed is noticed
+    )
 
 
 def baseline_result(report: SuiteReport) -> str:

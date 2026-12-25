@@ -294,6 +294,11 @@ def test_loads_drift_checks(tmp_path: Path) -> None:
         ("cutoff: 5.0", "cut: 5.0", "drift.checks[3].cut"),
         ("  reference: data/reference.parquet\n", "", "drift.reference"),
         (DRIFT[DRIFT.index("  checks:") :], "  checks: []\n", "drift.checks"),
+        (
+            "type: robust_zscore, columns: [amount], cutoff: 5.0",
+            "type: ks, columns: [amount]",
+            "drift.checks",
+        ),
     ],
 )
 def test_drift_errors_name_the_exact_path(tmp_path: Path, old: str, new: str, where: str) -> None:

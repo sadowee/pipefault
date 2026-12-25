@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,6 +95,10 @@ def _at_least_one(scenarios: tuple[AnyScenario, ...]) -> tuple[AnyScenario, ...]
 def _at_least_one_check(checks: tuple[AnyDriftCheck, ...]) -> tuple[AnyDriftCheck, ...]:
     if not checks:
         raise ValueError("needs at least one drift check")
+    names = Counter(f"{check.type}({column})" for check in checks for column in check.columns)
+    repeated = [name for name, count in names.items() if count > 1]
+    if repeated:  # reports would show two results under one name
+        raise ValueError(f"{', '.join(repeated)} is checked more than once")
     return checks
 
 
