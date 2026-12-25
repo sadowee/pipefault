@@ -8,7 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 - Fixed on Windows, with `engine: spark`:
   - Input with a timestamp that has a time zone was an error. The `spark` extra now installs time zone data.
   - A result with a timestamp before 1970 or after the year 3000 was an error.
-  - Without Java, the run waited forever. It now says to install Java.
+  - Without Java, the run waited forever. It now says to install Java, unless your module starts the Spark session itself.
 - The Spark example has a notebook that checks its functions in Databricks. It passed on serverless compute with Spark 4.2.0.
 
 ## 0.2.0 (2026-12-25)

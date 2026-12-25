@@ -265,8 +265,7 @@ def test_without_java_the_error_says_what_to_install(tmp_path: Path) -> None:
         JAVA_HOME=str(tmp_path),
     )
 
-    # Not PySpark's own error: on Windows it waits for Java forever.
-    assert "pipeline.engine: Spark could not start (FileNotFoundError)" in printed
+    assert "pipeline.engine: Spark could not start" in printed
     assert "Java 17 or 21" in printed
     assert "JAVA_HOME" in printed
 

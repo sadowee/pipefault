@@ -13,6 +13,7 @@ import polars as pl
 import pytest
 
 from pipefault.engines.spark import SparkEngine
+from pipefault.engines.spark_session import java_runs
 from pipefault.errors import ConfigError
 
 ORDERS = pl.DataFrame(
@@ -103,7 +104,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 def spark_engine() -> SparkEngine:
     """A started engine, shared by every Spark test because starting Spark takes seconds."""
     try:
-        engine = SparkEngine()
+        engine = SparkEngine()  # first, so that a missing PySpark is the reason given
+        # PySpark leaks a pipe when Java fails to start, which fails the whole run.
+        if not java_runs():
+            raise ConfigError(
+                "Java does not run. Install Java 17 or 21, and set JAVA_HOME to its folder",
+                "pipeline.engine",
+            )
         engine.check_input(ORDERS)
     except ConfigError as error:
         if os.environ.get("PIPEFAULT_REQUIRE_SPARK"):

@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from contextlib import suppress
@@ -52,7 +53,9 @@ def start() -> Any:
     """A small private session that listens only on this computer and logs nothing."""
     from pyspark.sql import SparkSession
 
-    if not _java_runs():
+    # There, PySpark waits forever for a Java that is not there. Elsewhere it raises.
+    # shortcut: misses a JAVA_HOME set only in spark-env.cmd, change it if someone needs that
+    if sys.platform == "win32" and not java_runs():
         raise FileNotFoundError("java")
     warehouse = tempfile.mkdtemp(prefix="pipefault-spark-")
     atexit.register(shutil.rmtree, warehouse, ignore_errors=True)
@@ -72,8 +75,7 @@ def start() -> Any:
     return session
 
 
-def _java_runs() -> bool:
-    """Asked first, because on Windows PySpark waits forever for a Java that is not there."""
+def java_runs() -> bool:
     home = os.environ.get("JAVA_HOME")
     java = str(Path(home, "bin", "java")) if home else "java"
     try:
