@@ -4,6 +4,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
+- Tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3. 4.2 is new.
 - The Spark example has a notebook that checks its functions in Databricks. It passed on serverless compute with Spark 4.2.0.
 
 ## 0.2.0 (2026-12-25)

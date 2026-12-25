@@ -100,7 +100,7 @@ You need the `spark` extra and Java 17, or Java 21 with Spark 4. Spark support i
 pip install "pipefault[spark]"
 ```
 
-Tested on Spark 3.5, 4.0, 4.1 and 4.3, on Linux. Spark on Windows is untested.
+Tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3, on Linux. Spark on Windows is untested.
 
 ### The Spark session
 

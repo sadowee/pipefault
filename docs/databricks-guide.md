@@ -82,9 +82,10 @@ Use the Spark version of [your Databricks Runtime](https://docs.databricks.com/a
 | 16.4 LTS | 3.5 | 17 | `pyspark==3.5.*` |
 | 17.3 LTS | 4.0 | 17 | `pyspark==4.0.*` |
 | 18 LTS | 4.1 | 21 | `pyspark==4.1.*` |
+| Serverless, when we ran it | 4.2 | 17 | `pyspark==4.2.*` |
 | 19 | 4.3 | 21 | `pyspark==4.3.*` |
 
-These runtimes have Python 3.12. We test each of these Spark and Java versions together, Spark 3.5 on Python 3.11 and the newest on Python 3.14.
+For serverless compute, run `print(spark.version)` in a notebook to see what yours has. All of these have Python 3.12. We test each of these Spark and Java versions together, Spark 3.5 on Python 3.11 and the newest on Python 3.14.
 
 Make a new environment. If you use Databricks Connect, this matters: it [conflicts with PySpark](https://docs.databricks.com/aws/en/dev-tools/databricks-connect/python/install), so the two cannot share one. For 17.3 LTS:
 
