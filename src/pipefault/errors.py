@@ -18,3 +18,7 @@ class ConfigError(PipefaultError):
 
 class BadReturnError(PipefaultError):
     """The user's transformation returned something other than a supported dataframe."""
+
+
+class EngineError(PipefaultError):
+    """The engine itself failed, so nothing was learned about the pipeline. Never holds data."""

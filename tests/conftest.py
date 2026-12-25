@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import textwrap
 import uuid
 from collections.abc import Callable
@@ -10,6 +12,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+
+from pipefault.engines.spark import SparkEngine
+from pipefault.errors import ConfigError
 
 ORDERS = pl.DataFrame(
     {
@@ -78,3 +83,31 @@ def make_project(tmp_path: Path) -> MakeProject:
         return project
 
     return make
+
+
+def _java_runs() -> bool:
+    """Asked first: PySpark leaks a pipe when Java fails to start, which fails the whole run."""
+    home = os.environ.get("JAVA_HOME")
+    java = str(Path(home, "bin", "java")) if home else "java"
+    try:
+        return subprocess.run([java, "-version"], capture_output=True).returncode == 0  # noqa: S603
+    except OSError:
+        return False
+
+
+@pytest.fixture(scope="session")
+def spark_engine() -> SparkEngine:
+    """A started engine, shared by every Spark test because starting Spark takes seconds."""
+    try:
+        engine = SparkEngine()  # first, so that a missing PySpark is the reason given
+        if not _java_runs():
+            raise ConfigError(
+                "Java does not run. Install Java 17 or 21, and set JAVA_HOME to its folder",
+                "pipeline.engine",
+            )
+        engine.check_input(ORDERS)
+    except ConfigError as error:
+        if os.environ.get("PIPEFAULT_REQUIRE_SPARK"):
+            pytest.fail(str(error))
+        pytest.skip(str(error))
+    return engine

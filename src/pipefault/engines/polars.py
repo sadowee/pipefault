@@ -11,6 +11,13 @@ from pipefault.errors import BadReturnError
 
 class PolarsEngine:
     name = "polars"
+    versions: dict[str, str] = {}  # noqa: RUF012 - Polars is in every report already
+
+    def problem(self) -> str | None:
+        return None
+
+    def check_input(self, frame: pl.DataFrame) -> None:
+        pass
 
     def to_native(self, frame: pl.DataFrame) -> pl.DataFrame:
         # Cloning is cheap: Polars copies a column only when someone writes to it.

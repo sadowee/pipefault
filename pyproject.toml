@@ -27,6 +27,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.optional-dependencies]
+spark = ["pyspark>=3.5"]
+
 [project.urls]
 Repository = "https://github.com/sadowee/pipefault"
 Documentation = "https://github.com/sadowee/pipefault/tree/main/docs"
@@ -73,6 +76,7 @@ testpaths = ["tests"]
 pythonpath = ["."]  # for benchmarks, which is not installed
 addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
 filterwarnings = ["error"]
+markers = ["spark: needs PySpark and Java; skips without them"]
 
 [tool.mypy]
 strict = true
@@ -80,6 +84,12 @@ files = ["src", "tests", "benchmarks"]
 mypy_path = "src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# An optional extra, so mypy must see the same with and without it.
+module = ["pyspark", "pyspark.*", "py4j", "py4j.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "scipy.*"  # ships no type hints
