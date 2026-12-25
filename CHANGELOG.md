@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
-## Unreleased
+## 0.2.2 (2026-12-25)
 
 - Security fixes, from a review of the whole project:
   - `pipefault demo` refuses to write through a link. In a cloned project, one could point at any of your files.
