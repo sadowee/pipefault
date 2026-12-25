@@ -26,3 +26,6 @@ graphify-out/
 .claude/worktrees/
 .env
 .DS_Store
+
+# Made by the Spark example
+examples/spark_orders/orders.parquet

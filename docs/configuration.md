@@ -82,13 +82,64 @@ Unknown settings, repeated keys and unknown ids are errors. Errors name the exac
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `callable` | required | `package.module:function`. It takes one Polars dataframe and returns one |
+| `callable` | required | `package.module:function`. It takes one dataframe and returns one |
 | `input` | required | A `.parquet` or `.csv` file of test data |
-| `engine` | `polars` | Only `polars` |
+| `engine` | `polars` | The kind of dataframe your function takes and returns: `polars` or [`spark`](#spark) |
 
 CSV types are inferred from every row, and dates are parsed where possible. The input is never modified. If it changes during a run, the run is an error.
 
 The function runs in the pipefault process with your permissions, so only use code you trust.
+
+## Spark
+
+With `engine: spark`, your function takes and returns a `pyspark.sql.DataFrame`. pipefault still injects the faults and checks the results itself, so scenarios and checks work the same. There is an [example](../examples/spark_orders) and a [guide for Databricks](databricks-guide.md).
+
+You need the `spark` extra and Java 17, or Java 21 with Spark 4. It is not released yet, so until 0.2.0 install it from GitHub:
+
+```bash
+pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault"
+```
+
+Tested on Spark 3.5, 4.0, 4.1 and 4.3, on Linux. Spark on Windows is untested.
+
+### The Spark session
+
+If your module starts a Spark session when it is imported, pipefault uses that one, with your settings. Otherwise it starts a small one that only your computer can reach, keeps no log and uses the UTC time zone. Your function can get it with `SparkSession.getActiveSession()` or `df.sparkSession`.
+
+- **Do not stop the session** in your function. That ends the run with an error (exit 4), because the other scenarios need it.
+- **Before each run,** pipefault undoes the temporary views and SQL settings that the last one left. It does not undo anything else, such as global temporary views, cached data, tables or files.
+- **A session you start keeps its own log.** Spark's log can quote data values. To silence it, call `spark.sparkContext.setLogLevel("OFF")`.
+- **In one pytest process,** a session that one suite's module started stays for the next suite, with its settings and whatever the last run changed.
+- **`PYSPARK_PYTHON`,** if you set it, must be the same Python version that runs pipefault.
+
+### Column types
+
+| Input column | What your function gets | What the checks see |
+|---|---|---|
+| `Boolean` | `BooleanType` | `Boolean` |
+| `Int8`, `Int16`, `Int32`, `Int64` | `ByteType`, `ShortType`, `IntegerType`, `LongType` | `Int8`, `Int16`, `Int32`, `Int64` |
+| `UInt8`, `UInt16`, `UInt32` | `ShortType`, `IntegerType`, `LongType` | `Int16`, `Int32`, `Int64` |
+| `UInt64` | `DecimalType` | `Decimal` |
+| `Float32`, `Float64` | `FloatType`, `DoubleType` | `Float32`, `Float64` |
+| `Decimal` | `DecimalType` | `Decimal` |
+| `String`, `Categorical`, `Enum` | `StringType` | `String` |
+| `Binary` | `BinaryType` | `Binary` |
+| `Date` | `DateType` | `Date` |
+| `Datetime` without a time zone | `TimestampNTZType` | `Datetime` |
+| `Datetime` with a time zone | `TimestampType` | `Datetime`, in UTC |
+| `List`, `Array` | `ArrayType` | `List` |
+| `Struct` | `StructType` | `Struct` |
+| `Null` | `NullType` | `Null` |
+
+An input with a `Time` or `Duration` column, or with times finer than a microsecond, is a configuration error, because Spark cannot hold them.
+
+Except for `Null`, these are the types Spark picks when it reads the same Parquet file. Spark cannot read nanosecond timestamps from Parquet at all, though pipefault accepts them as test data. A CSV file has no types, and Spark and pipefault guess them differently, for example for whole numbers and timestamps. Use Parquet test data if types matter.
+
+### Errors
+
+Spark is lazy, so many errors appear only when pipefault collects the result. The report then points at your function, not at the line inside it.
+
+For `expect: rejection`, `error` is the type that Spark raises, such as `AnalysisException`. An exception inside a Python UDF arrives as `PythonException`. Some names differ between Spark 3.5 and 4. With `--include-error-messages`, Spark's text can hold full file paths as well as data.
 
 ## Run settings
 
