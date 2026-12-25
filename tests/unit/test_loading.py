@@ -54,6 +54,31 @@ def test_a_link_to_itself_is_a_config_error(tmp_path: Path) -> None:
         load_frame(tmp_path / "loop.csv", tmp_path)
 
 
+def test_an_impossible_path_is_a_config_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="does not exist"):
+        load_frame(tmp_path / "a\0b.csv", tmp_path)
+
+
+@pytest.mark.parametrize("path", ["__file__", "Path(__file__)"])
+def test_an_import_error_hides_where_a_linked_module_really_is(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, path: str
+) -> None:
+    """As when macOS cannot load a compiled module: it lists both paths."""
+    real = tmp_path_factory.mktemp("elsewhere") / "proj_linked.py"
+    real.write_text(
+        "from pathlib import Path\n"
+        "raise ImportError(f'tried {__file__}, {Path(__file__).resolve()}', path=PATH)\n".replace(
+            "PATH", path
+        )
+    )
+    (tmp_path / "proj_linked.py").symlink_to(real)
+
+    with import_path(tmp_path), pytest.raises(ConfigError) as caught:
+        load_callable("proj_linked:run", tmp_path)
+
+    assert caught.value.message.endswith("tried proj_linked.py, proj_linked.py")
+
+
 def test_loads_a_callable_from_the_project(tmp_path: Path) -> None:
     (tmp_path / "proj_ok.py").write_text("def double(x):\n    return x * 2\n")
     before = list(sys.path)

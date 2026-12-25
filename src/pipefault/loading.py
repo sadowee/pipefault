@@ -25,11 +25,11 @@ _INPUT = "pipeline.input"
 
 def shown_path(path: Path, base_dir: Path) -> str:
     """A path without anything above the project, which could reveal a username."""
-    # Before Python 3.13, Path.resolve() raises for a link that leads to itself.
-    resolved = Path(os.path.realpath(path))
-    if resolved.is_relative_to(base_dir):
-        return resolved.relative_to(base_dir).as_posix()
-    return path.name
+    try:
+        # Before Python 3.13, Path.resolve() raises for a link that leads to itself.
+        return Path(os.path.realpath(path)).relative_to(base_dir).as_posix()
+    except ValueError:  # outside the project, or no possible path
+        return path.name
 
 
 def load_frame(path: Path, base_dir: Path, setting: str = _INPUT) -> pl.DataFrame:
@@ -201,7 +201,10 @@ def load_callable(spec: str, base_dir: Path) -> Callable[..., Any]:
     except (ImportError, SyntaxError) as error:  # these name code, never data
         reason = str(error)
         if isinstance(error, ImportError) and error.path:  # Python quotes the module's full path
-            reason = reason.replace(error.path, shown_path(Path(error.path), base_dir))
+            shown = shown_path(Path(error.path), base_dir)
+            # The real path goes first, as it can contain the other: /private/tmp and /tmp.
+            for full in (os.path.realpath(error.path), str(error.path)):
+                reason = reason.replace(full, shown)
         raise ConfigError(
             f"importing '{module_name}' raised {type(error).__name__}: {reason}", _CALLABLE
         ) from error
