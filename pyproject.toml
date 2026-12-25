@@ -28,7 +28,7 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/sadowee/faultline"
+Repository = "https://github.com/sadowee/pipefault"
 
 [project.scripts]
 pipefault = "pipefault.cli:app"

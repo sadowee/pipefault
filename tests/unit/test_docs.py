@@ -53,7 +53,8 @@ def test_every_type_has_a_heading_and_no_other_does(page: Path, union: Any) -> N
 
 def test_the_readme_names_every_type() -> None:
     text = README.read_text(encoding="utf-8")
-    table = text[text.index("## What works today") : text.index("## Has the input changed?")]
+    start = text.index("<summary><strong>Every fault, check and drift detector</strong>")
+    table = text[start : text.index("</details>", start)]
     assert set(re.findall(r"`(\w+)`", table)) == (
         _types(AnyScenario) | _types(AnyAssertion) | _types(AnyDriftCheck)
     )
