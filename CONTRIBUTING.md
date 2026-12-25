@@ -19,6 +19,17 @@ pip install -e . --group dev
 
 On Windows, activate with `.venv\Scripts\activate` instead.
 
+## Spark tests
+
+The Spark tests need the extra and Java 17, 21 or 25. Without them they are skipped, with the reason.
+
+```bash
+pip install -e ".[spark]" --group dev
+pytest -m spark -rs
+```
+
+Spark uses the Java in `JAVA_HOME`. On a Mac, select one with `export JAVA_HOME=$(/usr/libexec/java_home -v 21)`.
+
 ## Before you open a pull request
 
 Add a test that fails without your change. Then run what CI runs:

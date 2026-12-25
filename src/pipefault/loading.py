@@ -54,8 +54,18 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-# pipefault shares these with the user's code, and the compiled ones cannot be loaded twice.
-_ALWAYS_KEPT = {"__main__", "pipefault", "numpy", "polars", "pydantic", "pydantic_core"}
+# pipefault shares these with the user's code. The compiled ones cannot be loaded twice, and
+# two copies of pyspark or py4j would share one Java process.
+_ALWAYS_KEPT = {
+    "__main__",
+    "pipefault",
+    "numpy",
+    "polars",
+    "pydantic",
+    "pydantic_core",
+    "pyspark",
+    "py4j",
+}
 # Windows keeps the compiled part of the standard library in DLLs.
 _STANDARD_LIBRARY = tuple(
     path.resolve() for path in (Path(sysconfig.get_path("stdlib")), Path(sys.base_prefix, "DLLs"))

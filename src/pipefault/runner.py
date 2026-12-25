@@ -13,6 +13,7 @@ import secrets
 import time
 import traceback
 from collections.abc import Callable, Iterable
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -28,7 +29,7 @@ from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import Config, LoadedConfig
 from pipefault.drift import DriftChecks
 from pipefault.engines import Engine, get_engine
-from pipefault.errors import BadReturnError, ConfigError
+from pipefault.errors import BadReturnError, ConfigError, EngineError
 from pipefault.loading import file_sha256, import_path, load_callable, load_frame, shown_path
 from pipefault.models import (
     AssertionResult,
@@ -69,12 +70,13 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
         drift = DriftChecks(config.drift, reference, frame)
         drift.check_fit()
 
-    with import_path(base_dir):
+    # The engine comes before the user's module, or a missing PySpark would look like their
+    # failed import.
+    with import_path(base_dir), closing(get_engine(config.pipeline.engine)) as engine:
         transform = load_callable(config.pipeline.callable, base_dir)
         _check_scenarios_fit(config, frame)
-        pipeline = _Pipeline(
-            transform, get_engine(config.pipeline.engine), base_dir, include_error_messages
-        )
+        engine.check_input(frame)  # after their module, to find a session that it started
+        pipeline = _Pipeline(transform, engine, base_dir, include_error_messages)
         baseline, clean_output = _run_baseline(pipeline, config.assertions, frame)
         drift_checks = drift.on_clean_input() if drift else []
 
@@ -111,7 +113,8 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
             "numpy": np.__version__,
             "polars": pl.__version__,
         }
-        | ({"scipy": version("scipy")} if drift else {}),
+        | ({"scipy": version("scipy")} if drift else {})
+        | engine.versions,
         baseline=baseline,
         scenarios=scenarios,
         drift=DriftReport(reference=reference_info, checks=drift_checks) if drift else None,
@@ -130,14 +133,30 @@ class _Pipeline:
     include_error_messages: bool
 
     def run(self, frame: pl.DataFrame) -> pl.DataFrame | BaseException:
-        """Return the output, or whatever the user's code raised."""
-        native = self.engine.to_native(frame)
+        """Return the output, or whatever the user's code raised.
+
+        Raises ``EngineError`` if the engine failed, which says nothing about their code.
+        """
+        try:
+            native = self.engine.to_native(frame)
+        except KeyboardInterrupt:
+            raise
+        except BaseException as error:
+            # The engine's own reason and a ConfigError's text, which names the column, are
+            # safe to show. Any other text could quote data.
+            named = error.message if isinstance(error, ConfigError) else type(error).__name__
+            why = self.engine.problem() or named
+            raise EngineError(
+                f"the input could not be given to {self.engine.name} ({why})"
+            ) from error
         try:
             # Converting is included because lazy engines run the user's code only then.
             return self.engine.to_polars(self.transform(native))
         except KeyboardInterrupt:
             raise
         except BaseException as error:  # sys.exit() and Polars panics are not Exceptions
+            if problem := self.engine.problem():
+                raise EngineError(problem) from error
             return error
 
     def describe(self, error: BaseException) -> PipelineFailure:
@@ -184,17 +203,23 @@ def _run_baseline(
         )
         return result, None
 
-    output = pipeline.run(frame)
-    if isinstance(output, BaseException):
-        return crashed(output, "the transformation fails on clean input")
+    try:
+        output = pipeline.run(frame)
+        if isinstance(output, BaseException):
+            return crashed(output, "the transformation fails on clean input")
 
-    # Without a second run, a random transformation would be blamed on the first fault.
-    second = output
-    if any(isinstance(assertion, MatchesBaseline) for assertion in assertions):
-        rerun = pipeline.run(frame)
-        if isinstance(rerun, BaseException):
-            return crashed(rerun, "the transformation fails when run again on the same input")
-        second = rerun
+        # Without a second run, a random transformation would be blamed on the first fault.
+        second = output
+        if any(isinstance(assertion, MatchesBaseline) for assertion in assertions):
+            rerun = pipeline.run(frame)
+            if isinstance(rerun, BaseException):
+                return crashed(rerun, "the transformation fails when run again on the same input")
+            second = rerun
+    except EngineError as error:
+        result = BaselineResult(
+            status=Status.ERROR, rows_in=frame.height, rows_out=None, problem=str(error)
+        )
+        return result, None
 
     # The baseline must satisfy every check, including those limited to some scenarios.
     checks = [
@@ -256,10 +281,17 @@ def _run_scenario(
         "drift": observe_drift(injection.frame),
     }
 
-    output = pipeline.run(injection.frame)
+    try:
+        output = pipeline.run(injection.frame)
+    except EngineError as error:
+        return ScenarioResult(**facts, status=Status.ERROR, reason=str(error))
     if isinstance(output, BaseException):
         failure = pipeline.describe(output)
-        rejected = scenario.expect == "rejection" and _is_rejection(output, scenario.error)
+        rejected = (
+            scenario.expect == "rejection"
+            and not pipeline.engine.is_breakdown(output)
+            and _is_rejection(output, scenario.error)
+        )
         if rejected:
             reason = f"rejected the faulted input with {failure.exception_type}, as expected"
         elif scenario.expect == "rejection":

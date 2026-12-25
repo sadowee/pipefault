@@ -27,3 +27,18 @@ def test_rejects_anything_else() -> None:
         engine.to_polars(pl.LazyFrame({"a": [1]}))
     with pytest.raises(BadReturnError, match="NoneType"):
         engine.to_polars(None)
+
+
+def test_polars_has_nothing_to_add_to_a_run() -> None:
+    engine = get_engine("polars")
+
+    engine.check_input(pl.DataFrame({"a": [1]}))
+    assert engine.problem() is None
+    assert engine.versions == {}
+
+
+def test_polars_has_nothing_to_put_back_and_never_breaks_down() -> None:
+    engine = get_engine("polars")
+
+    engine.close()
+    assert engine.is_breakdown(ImportError("x")) is False

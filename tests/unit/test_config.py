@@ -69,6 +69,12 @@ def test_defaults(tmp_path: Path) -> None:
     assert config.run.output_dir == Path(".pipefault/runs")
 
 
+def test_accepts_the_spark_engine(tmp_path: Path) -> None:
+    text = VALID.replace("engine: polars", "engine: spark")
+
+    assert load_config(write(tmp_path, text)).config.pipeline.engine == "spark"
+
+
 @pytest.mark.parametrize(
     ("old", "new", "where", "why"),
     [

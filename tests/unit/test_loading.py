@@ -2,6 +2,7 @@ import importlib
 import py_compile
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import polars as pl
 import pytest
@@ -375,6 +376,21 @@ def test_polars_is_never_loaded_twice(tmp_path: Path, monkeypatch: pytest.Monkey
 
     with import_path(tmp_path / "vendored"):
         assert sys.modules["polars"] is pl
+
+
+@pytest.mark.parametrize("name", ["pyspark", "py4j"])
+def test_spark_is_never_loaded_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """It can sit outside site-packages, for example with ``SPARK_HOME/python`` on the path."""
+    module = ModuleType(name)
+    module.__file__ = str(tmp_path / "spark/python" / name / "__init__.py")
+    monkeypatch.setitem(sys.modules, name, module)
+
+    with import_path(tmp_path / "project"):
+        assert sys.modules.get(name) is module
+
+    assert sys.modules[name] is module
 
 
 def test_a_folder_of_tests_comes_last(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

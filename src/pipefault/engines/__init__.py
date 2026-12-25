@@ -7,8 +7,10 @@ from pipefault.engines.polars import PolarsEngine
 
 __all__ = ["Engine", "get_engine"]
 
-_ENGINES: dict[str, type[Engine]] = {"polars": PolarsEngine}
-
 
 def get_engine(name: str) -> Engine:
-    return _ENGINES[name]()
+    if name == "spark":  # imported here, so that nothing else needs PySpark
+        from pipefault.engines.spark import SparkEngine
+
+        return SparkEngine()
+    return PolarsEngine()

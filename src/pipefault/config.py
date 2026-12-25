@@ -77,7 +77,7 @@ class _Section(BaseModel):
 
 class PipelineConfig(_Section):
     callable: str = Field(pattern=r"^\w+(\.\w+)*:\w+$")
-    engine: Literal["polars"] = "polars"
+    engine: Literal["polars", "spark"] = "polars"
     input: Path
 
 

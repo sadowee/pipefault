@@ -1,15 +1,19 @@
 """Who gets the blame, and what counts as a pass (design section 4.4)."""
 
 import json
+import sys
+from collections.abc import Callable
 
 import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 from tests.conftest import CHECKS, ORDERS, MakeProject, Project
 
+from pipefault import runner
 from pipefault.assertions.base import CheckOutcome
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import load_config
+from pipefault.engines.polars import PolarsEngine
 from pipefault.errors import ConfigError
 from pipefault.loading import import_path
 from pipefault.models import ScenarioResult, Status, SuiteReport, SuiteStatus
@@ -519,3 +523,198 @@ def test_only_a_row_count_notices_an_empty_batch(make_project: MakeProject) -> N
     noticed = run(make_project(scenarios=scenario, assertions=CHECKS + minimum))
 
     assert (unnoticed.status, noticed.status) == (SuiteStatus.SKIPPED, SuiteStatus.FAILED)
+
+
+class FakeEngine(PolarsEngine):
+    """An engine that can fail by itself, as Spark can. It runs Polars."""
+
+    versions = {"fake": "1.0"}  # noqa: RUF012 - never changed
+
+    def __init__(
+        self,
+        refuses: Callable[[pl.DataFrame], Exception | None] = lambda _: None,
+        problem: str | None = None,
+        breakdown: bool = False,
+    ) -> None:
+        self.refuses, self.broken = refuses, problem
+        self.breakdown, self.closed = breakdown, 0
+        self.checked: list[tuple[int, list[str]]] = []
+
+    def check_input(self, frame: pl.DataFrame) -> None:
+        self.checked.append((frame.height, list(sys.modules)))
+
+    def problem(self) -> str | None:
+        return self.broken
+
+    def close(self) -> None:
+        self.closed += 1
+
+    def is_breakdown(self, error: BaseException) -> bool:  # noqa: ARG002
+        return self.breakdown
+
+    def to_native(self, frame: pl.DataFrame) -> pl.DataFrame:
+        if error := self.refuses(frame):
+            raise error
+        return super().to_native(frame)
+
+
+def use(monkeypatch: pytest.MonkeyPatch, engine: FakeEngine) -> FakeEngine:
+    monkeypatch.setattr(runner, "get_engine", lambda _: engine)
+    return engine
+
+
+def test_the_engine_is_made_before_the_users_module_is_loaded(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project()
+    loaded_already: list[bool] = []
+
+    def make(_: str) -> FakeEngine:
+        loaded_already.append(project.module in sys.modules)
+        return FakeEngine()
+
+    monkeypatch.setattr(runner, "get_engine", make)
+    run(project)
+
+    assert loaded_already == [False]
+
+
+def test_the_engine_checks_the_input_once_the_module_is_loaded(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project()
+    engine = use(monkeypatch, FakeEngine())
+
+    run(project)
+
+    ((rows, modules),) = engine.checked
+    assert rows == 100
+    assert project.module in modules
+
+
+def test_an_input_the_engine_cannot_take_is_a_config_error(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object) -> None:
+        raise ConfigError("column 'amount' is unwelcome", "pipeline.input")
+
+    monkeypatch.setattr(FakeEngine, "check_input", refuse)
+    use(monkeypatch, FakeEngine())
+
+    with pytest.raises(ConfigError, match="unwelcome"):
+        run(make_project())
+
+
+def test_the_report_names_the_engines_versions(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, FakeEngine())
+
+    assert run(make_project()).versions["fake"] == "1.0"
+
+
+def test_clean_input_the_engine_cannot_take_is_our_error(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, FakeEngine(lambda _: RuntimeError("SECRET-7")))
+
+    report = run(make_project(), include_error_messages=True)
+
+    assert (report.status, report.exit_code) == (SuiteStatus.ERROR, 4)
+    assert report.baseline.status == Status.ERROR
+    assert report.baseline.problem == "the input could not be given to polars (RuntimeError)"
+    assert report.not_run == ["duplicate_rows"]
+    assert "SECRET-7" not in report.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (RuntimeError("SECRET-7"), "RuntimeError"),
+        (ConfigError("column 'amount' is unwelcome", "pipeline.input"),
+         "column 'amount' is unwelcome"),
+    ],
+)  # fmt: skip
+def test_faulted_input_the_engine_cannot_take_is_our_error(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, error: Exception, why: str
+) -> None:
+    use(monkeypatch, FakeEngine(lambda frame: error if frame.height > 100 else None))
+    scenarios = REJECT + "\n  - {type: shuffle_rows}"
+
+    report = run(make_project(scenarios=scenarios))
+
+    refused, shuffled = report.scenarios
+    assert refused.status == Status.ERROR
+    assert refused.reason == f"the input could not be given to polars ({why})"
+    assert refused.pipeline_failure is None
+    assert shuffled.status == Status.PASSED
+    assert report.exit_code == 4
+
+
+def test_a_broken_engine_is_never_a_rejection(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, FakeEngine(problem="the engine stopped"))
+
+    report = run(make_project(CRASH_ON_FAULT, scenarios=REJECT))
+
+    assert (only(report).status, only(report).reason) == (Status.ERROR, "the engine stopped")
+    assert only(report).pipeline_failure is None
+    assert report.exit_code == 4
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [
+        "raise ValueError",
+        "return None",
+        "if len(calls) == 2:\n    raise ValueError\nreturn df",
+    ],
+    ids=["raises", "bad-return", "second-run"],
+)
+def test_a_broken_engine_is_not_blamed_on_the_pipeline_on_clean_input(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, transform: str
+) -> None:
+    use(monkeypatch, FakeEngine(problem="the engine stopped"))
+    compare = "\n  - {type: matches_baseline, keys: [order_id]}\n"
+
+    report = run(make_project(transform, assertions=compare))
+
+    assert (report.status, report.exit_code) == (SuiteStatus.ERROR, 4)
+    assert report.baseline.problem == "the engine stopped"
+    assert report.baseline.pipeline_failure is None
+
+
+def test_a_breakdown_fails_the_scenario_and_is_never_a_rejection(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, FakeEngine(breakdown=True))
+
+    report = run(make_project(CRASH_ON_FAULT, scenarios=REJECT))
+
+    assert only(report).status == Status.FAILED
+    assert "a deliberate error was expected" in only(report).reason
+
+
+@pytest.mark.parametrize("fails", ["nothing", "module", "check"])
+def test_the_engine_is_closed_however_the_run_ends(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    engine = use(monkeypatch, FakeEngine())
+    project = make_project()
+    if fails == "module":
+        (project.root / f"{project.module}.py").write_text("raise RuntimeError\n")
+    if fails == "check":
+
+        def refuse(*_: object) -> None:
+            raise ConfigError("no", "pipeline.input")
+
+        monkeypatch.setattr(FakeEngine, "check_input", refuse)
+
+    if fails == "nothing":
+        run(project)
+    else:
+        with pytest.raises(ConfigError):
+            run(project)
+
+    assert engine.closed == 1
