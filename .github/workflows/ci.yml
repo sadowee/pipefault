@@ -58,11 +58,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # What Synapse runs.
+          # As Databricks Runtime 16.4 LTS.
           - python-version: "3.11"
             pyspark: "3.5.*"
             java: "17"
-          # The newest.
+          # As 17.3 LTS.
+          - python-version: "3.12"
+            pyspark: "4.0.*"
+            java: "17"
+          # As 18 LTS.
+          - python-version: "3.12"
+            pyspark: "4.1.*"
+            java: "21"
+          # The newest, as in 19.
           - python-version: "3.14"
             pyspark: "4.3.*"
             java: "21"
