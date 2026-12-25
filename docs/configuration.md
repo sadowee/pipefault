@@ -94,10 +94,10 @@ The function runs in the pipefault process with your permissions, so only use co
 
 With `engine: spark`, your function takes and returns a `pyspark.sql.DataFrame`. pipefault still injects the faults and checks the results itself, so scenarios and checks work the same. There is an [example](../examples/spark_orders) and a [guide for Databricks](databricks-guide.md).
 
-You need the `spark` extra and Java 17, or Java 21 with Spark 4. It is not released yet, so until 0.2.0 install it from GitHub:
+You need the `spark` extra and Java 17, or Java 21 with Spark 4. Spark support is new in pipefault 0.2.0.
 
 ```bash
-pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault"
+pip install "pipefault[spark]"
 ```
 
 Tested on Spark 3.5, 4.0, 4.1 and 4.3, on Linux. Spark on Windows is untested.

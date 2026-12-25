@@ -89,10 +89,10 @@ Make a new environment. If you use Databricks Connect, this matters: it [conflic
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault" "pyspark==4.0.*"
+pip install "pipefault[spark]" "pyspark==4.0.*"
 ```
 
-pipefault 0.1.0 on PyPI has no Spark support yet, so this installs from GitHub. Spark uses the Java in `JAVA_HOME`.
+Spark uses the Java in `JAVA_HOME`.
 
 Next, make test data with the columns of your table. Use made-up values, never a copy of real data. Save this beside `pipelines`:
 
@@ -155,7 +155,7 @@ See [scenarios](scenarios.md) for every fault, and [configuration](configuration
 Start from the [GitHub Actions guide](github-actions.md), and change two steps in the workflow. Set the Python version to `"3.12"`, and replace the step that installs pipefault with these:
 
 ```yaml
-- run: python -m pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault" "pyspark==4.0.*"
+- run: python -m pip install "pipefault[spark]" "pyspark==4.0.*"
 - run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
 ```
 

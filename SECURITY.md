@@ -8,4 +8,4 @@ Please report security problems privately: on the repository's **Security** tab,
 
 - It imports and runs the Python function named in the config, with your permissions. That is its purpose, not a vulnerability. Run it only on code and configs you trust.
 - Reports leave out data values by default. If a value from your data appears in a report without `--include-error-messages`, please report it as a security problem. Column names, your settings and the location of errors are included on purpose.
-- It makes no network connections of its own.
+- It makes no network connections of its own. With `engine: spark`, the Spark it starts listens only on your own computer (127.0.0.1).
