@@ -256,3 +256,55 @@ def test_exponents_in_a_list_of_values(tmp_path: Path, written: str, value: obje
     ).config
 
     assert config.assertions[0].model_dump()["values"] == (value,)
+
+
+DRIFT = """
+drift:
+  reference: data/reference.parquet
+  checks:
+    - type: psi
+      columns: [amount, status]
+      threshold: 0.25
+      bins: 5
+      blocking: true
+    - {type: ks, columns: [amount]}
+    - {type: jensen_shannon, columns: [status], alpha: 0.001}
+    - {type: robust_zscore, columns: [amount], cutoff: 5.0}
+"""
+
+
+def test_loads_drift_checks(tmp_path: Path) -> None:
+    drift = load_config(write(tmp_path, VALID + DRIFT)).config.drift
+
+    assert drift is not None
+    assert drift.reference == Path("data/reference.parquet")
+    assert [(c.type, c.threshold, c.alpha, c.blocking) for c in drift.checks] == [
+        ("psi", 0.25, 0.01, True),
+        ("ks", 0.1, 0.01, False),
+        ("jensen_shannon", 0.04, 0.001, False),
+        ("robust_zscore", 0.01, 0.01, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "where"),
+    [
+        ("threshold: 0.25", "threshold: 0", "drift.checks[0].threshold"),
+        ("type: ks", "type: nope", "drift.checks[1]"),
+        ("cutoff: 5.0", "cut: 5.0", "drift.checks[3].cut"),
+        ("  reference: data/reference.parquet\n", "", "drift.reference"),
+        (DRIFT[DRIFT.index("  checks:") :], "  checks: []\n", "drift.checks"),
+        (
+            "type: robust_zscore, columns: [amount], cutoff: 5.0",
+            "type: ks, columns: [amount]",
+            "drift.checks",
+        ),
+    ],
+)
+def test_drift_errors_name_the_exact_path(tmp_path: Path, old: str, new: str, where: str) -> None:
+    assert old in DRIFT
+
+    with pytest.raises(ConfigError) as caught:
+        load_config(write(tmp_path, VALID + DRIFT.replace(old, new)))
+
+    assert caught.value.path == where

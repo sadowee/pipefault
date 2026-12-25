@@ -5,7 +5,9 @@ import re
 from pipefault.models import Status, SuiteReport, SuiteStatus
 from pipefault.reporting.console import (
     baseline_result,
+    drift_word,
     headline,
+    noticed_by,
     one_line,
     problems,
     reason_sentence,
@@ -58,6 +60,22 @@ def render_markdown(report: SuiteReport) -> str:
         lines += ["", f"### {_escape(scenario.id)}: {status_word(scenario.status)}"]
         lines += ["", _escape(scenario.reason)]
         lines += _bullets(problems(scenario.assertions, scenario.pipeline_failure, _escape))
+
+    if report.drift:
+        path = _escape(report.drift.reference.path)
+        lines += ["", "## Drift from the reference", "", f"Clean input against {path}:"]
+        lines += _bullets(
+            [
+                f"{drift_word(check)}: {_escape(check.name)}: {_escape(check.message)}"
+                for check in report.drift.checks
+            ]
+        )
+        if report.scenarios:
+            lines += ["", "| Fault | Noticed by | Not noticed by | No answer from |"]
+            lines.append("|---|---|---|---|")
+        for scenario in report.scenarios:
+            seen = (noticed_by(scenario, noticed, _escape) for noticed in (True, False, None))
+            lines.append(f"| {' | '.join((_escape(scenario.id), *seen))} |")
 
     baseline = report.baseline
     lines += ["", "## Baseline (clean input)", ""]

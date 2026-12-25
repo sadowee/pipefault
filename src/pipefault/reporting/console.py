@@ -1,10 +1,13 @@
 """The plain-text report, and the wording it shares with the Markdown one."""
 
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 
+from pipefault.detectors.base import Outcome
 from pipefault.errors import ConfigError
 from pipefault.models import (
     AssertionResult,
+    DriftCheckResult,
     PipelineFailure,
     ScenarioResult,
     Status,
@@ -16,11 +19,12 @@ _VERDICTS = {
     SuiteStatus.PASSED: "passed",
     SuiteStatus.FAILED: "failed",
     SuiteStatus.WARNING: "warning, a non-blocking check failed",
-    SuiteStatus.SKIPPED: "skipped, nothing was checked",
+    SuiteStatus.SKIPPED: "skipped, nothing was checked in the output",
     SuiteStatus.BASELINE_INVALID: "baseline invalid, no faults were tested",
     SuiteStatus.ERROR: "harness error, this run proves nothing",
 }
 _STATUS_WORDS = {Status.SKIPPED: "skipped (nothing was checked)"}
+_NOTICED = {True: "noticed by", False: "not noticed by", None: "no answer from"}
 
 Escape = Callable[[str], str]
 
@@ -40,6 +44,16 @@ def headline(report: SuiteReport) -> str:
 
 
 def reason_sentence(report: SuiteReport, escape: Escape) -> str:
+    return f"{_pipeline_sentence(report, escape)}{_drift_sentence(report)}"
+
+
+def _drift_sentence(report: SuiteReport) -> str:
+    if report.drift is None:
+        return ""
+    return f" Drift checks on the clean input: {_counts(c.status for c in report.drift.checks)}."
+
+
+def _pipeline_sentence(report: SuiteReport, escape: Escape) -> str:
     if _harness_failed(report):
         detail = f": {escape(report.error)}" if report.error else "."
         return f"The harness failed, so this run proves nothing{detail}"
@@ -47,13 +61,15 @@ def reason_sentence(report: SuiteReport, escape: Escape) -> str:
         return "The baseline was invalid: the run on clean input cannot be used for comparison."
     if not report.scenarios:
         return "No scenarios ran, so nothing was checked."
-    counts = [
-        f"{count} {status_word(status)}"
-        for status in (Status.ERROR, Status.FAILED, Status.WARNING, Status.PASSED, Status.SKIPPED)
-        if (count := sum(item.status is status for item in report.scenarios))
-    ]
     total = len(report.scenarios)
-    return f"Of {total} scenario{'s' if total != 1 else ''}: {', '.join(counts)}."
+    counts = _counts((s.status for s in report.scenarios), _STATUS_WORDS)
+    return f"Of {total} scenario{'s' if total != 1 else ''}: {counts}."
+
+
+def _counts(statuses: Iterable[Status], words: Mapping[Status, str] = {}) -> str:
+    found = Counter(statuses)
+    order = (Status.ERROR, Status.FAILED, Status.WARNING, Status.PASSED, Status.SKIPPED)
+    return ", ".join(f"{found[s]} {words.get(s, s.value)}" for s in order if found[s])
 
 
 def status_word(status: Status) -> str:
@@ -89,6 +105,23 @@ def problems(
     return lines
 
 
+def drift_word(check: DriftCheckResult) -> str:
+    """The status, and for a skip the reason, because "nothing was checked" can be untrue."""
+    if check.status is not Status.SKIPPED:
+        return check.status.value
+    enough = check.outcome is not Outcome.NOT_ENOUGH_DATA
+    return f"skipped ({'not compared' if enough else 'not enough data'})"
+
+
+def noticed_by(scenario: ScenarioResult, noticed: bool | None, escape: Escape) -> str:
+    """The detectors that noticed the fault, that did not, or, for None, that cannot tell."""
+    return ", ".join(
+        escape(d.name) + (" (could not run)" if d.outcome is None else "")
+        for d in scenario.drift
+        if d.noticed is noticed
+    )
+
+
 def baseline_result(report: SuiteReport) -> str:
     baseline = report.baseline
     rows_out = "no output" if baseline.rows_out is None else f"{baseline.rows_out} rows out"
@@ -121,6 +154,19 @@ def render_console(report: SuiteReport) -> str:
         )
         found = problems(scenario.assertions, scenario.pipeline_failure, one_line)
         lines += [f"      {line}" for line in found]
+        seen = [
+            f"{words} {names}"
+            for noticed, words in _NOTICED.items()
+            if (names := noticed_by(scenario, noticed, one_line))
+        ]
+        if seen:
+            lines.append(f"      Drift checks: {'; '.join(seen)}")
+    if report.drift:
+        lines.append(f"Drift from {one_line(report.drift.reference.path)} (clean input):")
+        lines += [
+            f"  {drift_word(check)}  {one_line(check.name)}: {one_line(check.message)}"
+            for check in report.drift.checks
+        ]
     baseline = report.baseline
     lines.append(f"Baseline (clean input): {baseline_result(report)}")
     if baseline.problem:

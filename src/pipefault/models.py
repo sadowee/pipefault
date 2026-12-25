@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from pipefault.detectors.base import Outcome
+
 SCHEMA_VERSION = 1
 
 
@@ -75,6 +77,41 @@ class BaselineResult(_Result):
     """Why the baseline is invalid, in words, when no single assertion says so."""
 
 
+class DriftResult(_Result):
+    """One detector's comparison of one column with the reference."""
+
+    name: str
+    type: str
+    column: str
+    settings: dict[str, Any]
+    outcome: Outcome | None
+    """None if the detector itself failed."""
+    message: str
+    method: str = ""
+    reference_rows: int
+    current_rows: int
+    reference_missing: int | None = None
+    current_missing: int | None = None
+    effect: float | None = None
+    statistic: float | None = None
+    p_value: float | None = None
+    false_alarm_rate: float | None = None
+
+
+class DriftCheckResult(DriftResult):
+    """A comparison with the clean input, which can fail the run."""
+
+    status: Status
+    blocking: bool
+
+
+class DriftObservation(DriftResult):
+    """A comparison with a faulted input, which cannot affect the run."""
+
+    noticed: bool | None
+    """None if there is no telling, for example because the clean input already drifts."""
+
+
 class ScenarioResult(_Result):
     id: str
     type: str
@@ -90,6 +127,7 @@ class ScenarioResult(_Result):
     rows_out: int | None = None
     assertions: list[AssertionResult] = []
     pipeline_failure: PipelineFailure | None = None
+    drift: list[DriftObservation] = []
 
 
 class RunInfo(_Result):
@@ -107,6 +145,11 @@ class InputInfo(_Result):
     columns: int
 
 
+class DriftReport(_Result):
+    reference: InputInfo
+    checks: list[DriftCheckResult]
+
+
 class SuiteReport(_Result):
     schema_version: int = SCHEMA_VERSION
     run: RunInfo
@@ -118,6 +161,7 @@ class SuiteReport(_Result):
     versions: dict[str, str]
     baseline: BaselineResult
     scenarios: list[ScenarioResult] = []
+    drift: DriftReport | None = None
     not_run: list[str] = []
     """Scenario ids that did not run because the baseline was invalid."""
     error: str | None = None
