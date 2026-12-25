@@ -62,8 +62,8 @@ substitutions = [
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/tests", "/README.md", "/LICENSE"]
-# The benchmark is not distributed, so neither are the tests that import it.
-exclude = ["/tests/**/test_benchmark*.py"]
+# The benchmark and the docs are not distributed, so neither are the tests that read them.
+exclude = ["/tests/**/test_benchmark*.py", "/tests/unit/test_docs.py"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pipefault"]
