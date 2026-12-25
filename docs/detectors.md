@@ -183,21 +183,51 @@ The defaults are starting points. 0.2 for PSI is a widespread convention, not a 
 
 ## How well the detectors work
 
-A [benchmark](../benchmarks/results/report.md) measures them on synthetic data with known changes. The alarm rate is the share of trials in which the detector reported drift. For `none` and `none_categories` every alarm is false; for the others, higher is better. This is with 1,000 rows a side and default settings:
+A [benchmark](../benchmarks/results/report.md) measures them on synthetic data with known changes and default settings. The report describes each case.
+
+Start with how large each change really is, as each detector measures it:
+
+<!-- benchmark: effects -->
+| Case | `psi` | `jensen_shannon` | `ks` | `robust_zscore` |
+| --- | --- | --- | --- | --- |
+| Threshold | 0.2 | 0.04 | 0.1 | 0.01 |
+| mean_shift_small | 0.0598 | 0.0107 | 0.0995 | not scored |
+| mean_shift_medium | 0.2377 | 0.0419 | 0.1974 | not scored |
+| variance_shift | 0.1935 | 0.0344 | 0.0968 | not scored |
+| outliers | 0.0060 | 0.0011 | 0.0250 | 0.0500 |
+| missing | no limit | 0.0519 | 0.0000 | not scored |
+| new_category | no limit | 0.0255 | not scored | not scored |
+| imbalance | 0.0979 | 0.0176 | not scored | not scored |
+| missing_categories | no limit | 0.0519 | not scored | not scored |
+<!-- end benchmark: effects -->
+
+Only changes above the threshold are found reliably, however many rows you have. "No limit" means that PSI keeps rising with the number of rows, because the change fills a bin that is empty in the reference.
+
+This is how often each detector reported drift with 1,000 rows a side. For `none` and `none_categories` nothing changed, so every alarm is false:
 
 <!-- benchmark: summary -->
+| Case | `psi` | `jensen_shannon` | `ks` | `robust_zscore` |
+| --- | --- | --- | --- | --- |
+| none | 0.0% | 0.0% | 0.0% | 0.0% |
+| mean_shift_small | 0.0% | 0.0% | 79.1% | not scored |
+| mean_shift_medium | 88.5% | 74.2% | 100.0% | not scored |
+| variance_shift | 57.3% | 34.6% | 90.6% | not scored |
+| outliers | 0.0% | 0.0% | 0.0% | 100.0% |
+| missing | 100.0% | 99.9% | 0.0% | not scored |
+| none_categories | 0.0% | 0.0% | not scored | not scored |
+| new_category | 86.1% | 0.0% | not scored | not scored |
+| imbalance | 0.1% | 0.0% | not scored | not scored |
+| missing_categories | 100.0% | 99.3% | not scored | not scored |
 <!-- end benchmark: summary -->
 
-The report describes each case, and has the other sizes, 95% intervals, precision and F1, and how many batches it takes to notice a change.
+How to read the two together:
 
-What it shows about the defaults:
-
-- **No detector sees everything.** Outliers are found only by `robust_zscore`, missing values only by `psi` and `jensen_shannon`, and the small shift of the mean only by `ks`.
-- **A small new category is easy to miss.** `psi` finds it more often as rows increase. `jensen_shannon` does so less often, because the real difference is below its default threshold. If new categories matter, use `allowed_values` on the output, or lower the threshold.
-- **A moderate change between known categories goes almost unnoticed** by both at this size, for the same reason.
+- **These rates do not rank the detectors.** They mostly show how the default thresholds relate to these changes. `ks` reports `mean_shift_small` often, but only because the change is just below its threshold and chance lifts it over. With many more rows, the rate falls.
+- **Each detector is blind to something.** `ks` leaves out missing values and hardly reacts to a few outliers. `psi` and `jensen_shannon` hardly react to outliers either. `robust_zscore` looks at nothing else.
+- **A small new category is easy to miss.** For `jensen_shannon` it is below the default threshold. `psi` finds it only with enough rows, because on small data the new category is counted together with other rare ones. If new categories matter, check them with `allowed_values`, or lower the threshold.
 - **With 50 rows a side, most changes are missed.** Collect more rows before you rely on a drift check.
 
-And about the usual PSI rule. Nothing changed in this data, so every alarm is false:
+The usual PSI rule looks only at the threshold. Nothing changed in this data, so every alarm is false:
 
 <!-- benchmark: psi rule -->
 | Rows a side | Above threshold, 0.5 added | Above threshold, floored | Chi-square estimate | pipefault alarms | pipefault not enough data |

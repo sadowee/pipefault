@@ -114,7 +114,7 @@ def _benchmark_blocks(page: Path) -> dict[str, str]:
     return dict(found)
 
 
-@pytest.mark.parametrize(("page", "names"), [(README, 1), (DETECTORS, 2)])
+@pytest.mark.parametrize(("page", "names"), [(README, 1), (DETECTORS, 3)])
 def test_benchmark_tables_are_copies_of_the_generated_report(page: Path, names: int) -> None:
     blocks, generated = _benchmark_blocks(page), _benchmark_blocks(BENCHMARK)
 
