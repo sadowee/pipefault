@@ -10,6 +10,7 @@ import sys
 import sysconfig
 import uuid
 from contextlib import suppress
+from datetime import datetime
 from typing import Any
 
 import polars as pl
@@ -153,7 +154,10 @@ class SparkEngine:
         _refuse_repeats([field.name for field in fields])
         dtypes = [_from_spark(field.dataType, field.name) for field in fields]
         try:
-            rows = _in_utc(result).collect()
+            rows = _times_as_text(result).collect()
+            columns = [
+                [_plain(row[i], field.dataType) for row in rows] for i, field in enumerate(fields)
+            ]
         except (ValueError, OverflowError) as error:  # from a UDF it is a PythonException
             times = [f"'{field.name}'" for field in fields if _holds_times(field.dataType)]
             if not times:
@@ -165,10 +169,8 @@ class SparkEngine:
         # A dictionary, because a list would rename a column named "".
         return pl.DataFrame(
             {
-                field.name: pl.Series(
-                    field.name, [_plain(row[i], field.dataType) for row in rows], dtype
-                )
-                for i, (field, dtype) in enumerate(zip(fields, dtypes, strict=True))
+                field.name: pl.Series(field.name, values, dtype)
+                for field, values, dtype in zip(fields, columns, dtypes, strict=True)
             }
         )
 
@@ -307,14 +309,14 @@ def _refuse_repeats(names: list[str]) -> None:
         raise BadReturnError(f"the transformation returned more than one column named {listed}")
 
 
-def _in_utc(result: Any) -> Any:
-    """Have Spark turn timestamps into UTC ones without a zone before they are collected.
+def _times_as_text(result: Any) -> Any:
+    """Have Spark write timestamps as text, in UTC, before they are collected.
 
     ``collect`` alone gives them in the computer's time zone, and fails on the first and last days
-    that Python supports.
+    that Python supports. On Windows it fails on every day before 1970 or after the year 3000.
     """
     fields = result.schema.fields
-    wanted = [_without_zone(field.dataType) for field in fields]
+    wanted = [_with_text_for_times(field.dataType) for field in fields]
     if wanted == [field.dataType for field in fields]:
         return result
     # Temporary names, because a dot or a repeated name would confuse the selection.
@@ -328,17 +330,19 @@ def _in_utc(result: Any) -> Any:
         conf.set(_ZONE, zone)
 
 
-def _without_zone(spark_type: Any) -> Any:
+def _with_text_for_times(spark_type: Any) -> Any:
     from pyspark.sql import types
 
-    if isinstance(spark_type, types.TimestampType):
-        return types.TimestampNTZType()
+    if isinstance(spark_type, types.TimestampType | types.TimestampNTZType):
+        return types.StringType()
     if isinstance(spark_type, types.ArrayType):
-        return types.ArrayType(_without_zone(spark_type.elementType), spark_type.containsNull)
+        return types.ArrayType(
+            _with_text_for_times(spark_type.elementType), spark_type.containsNull
+        )
     if isinstance(spark_type, types.StructType):
         return types.StructType(
             [
-                types.StructField(f.name, _without_zone(f.dataType), f.nullable)
+                types.StructField(f.name, _with_text_for_times(f.dataType), f.nullable)
                 for f in spark_type.fields
             ]
         )
@@ -353,6 +357,8 @@ def _plain(value: Any, spark_type: Any) -> Any:
         return None
     if isinstance(spark_type, types.BinaryType):
         return bytes(value)  # Spark 3.5 gives a bytearray
+    if isinstance(spark_type, types.TimestampType | types.TimestampNTZType):
+        return datetime.fromisoformat(value)  # from _times_as_text
     if isinstance(spark_type, types.ArrayType):
         return [_plain(item, spark_type.elementType) for item in value]
     if isinstance(spark_type, types.StructType):

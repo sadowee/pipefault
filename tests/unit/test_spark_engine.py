@@ -31,6 +31,7 @@ def in_new_process(code: str, **env: str) -> str:
         capture_output=True,
         text=True,
         check=False,
+        timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout + result.stderr
@@ -124,6 +125,25 @@ def test_values_come_back_unchanged(spark_engine: SparkEngine, frame: pl.DataFra
 @spark
 def test_a_column_name_with_a_dot_beside_a_timestamp(spark_engine: SparkEngine) -> None:
     frame = pl.DataFrame({"a.b": [1]}).with_columns(at=pl.lit(WHEN.replace(tzinfo=UTC), UTC_US))
+
+    assert_frame_equal(round_trip(spark_engine, frame), frame)
+
+
+@spark
+def test_times_survive_windows(spark_engine: SparkEngine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """There, PySpark cannot give Python a time before 1970 or after the year 3000."""
+    from pyspark.sql import types
+
+    def refuse(*_: Any) -> None:
+        raise OSError(22, "Invalid argument")
+
+    monkeypatch.setattr(types.TimestampType, "fromInternal", refuse)
+    monkeypatch.setattr(types.TimestampNTZType, "fromInternal", refuse)
+    times = [datetime(1900, 1, 1), datetime(9999, 12, 31), WHEN.replace(microsecond=678900), None]
+    naive = pl.Series("naive", times, dtype=pl.Datetime("us"))
+    frame = pl.DataFrame([naive, naive.dt.replace_time_zone("UTC").alias("zoned")]).with_columns(
+        nested=pl.concat_list(pl.struct("naive", "zoned"))
+    )
 
     assert_frame_equal(round_trip(spark_engine, frame), frame)
 
@@ -245,7 +265,8 @@ def test_without_java_the_error_says_what_to_install(tmp_path: Path) -> None:
         JAVA_HOME=str(tmp_path),
     )
 
-    assert "pipeline.engine: Spark could not start" in printed
+    # Not PySpark's own error: on Windows it waits for Java forever.
+    assert "pipeline.engine: Spark could not start (FileNotFoundError)" in printed
     assert "Java 17 or 21" in printed
     assert "JAVA_HOME" in printed
 
