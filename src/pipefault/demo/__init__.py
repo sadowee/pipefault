@@ -42,11 +42,13 @@ assertions:
 
 def write_demo(directory: Path) -> tuple[Path, Path]:
     """Write the orders and one config per pipeline. Returns (naive, hardened) configs."""
+    orders = directory / "orders.parquet"
+    configs = [directory / f"{name}.yaml" for name in ("naive", "hardened")]
+    for path in (directory.parent, directory, directory / "runs", orders, *configs):
+        if path.is_symlink():  # Git stores links, so a cloned project could aim one at any file
+            raise OSError(f"{path} is a link")
     directory.mkdir(parents=True, exist_ok=True)
-    make_orders().write_parquet(directory / "orders.parquet")
-    configs = []
-    for name in ("naive", "hardened"):
-        path = directory / f"{name}.yaml"
+    make_orders().write_parquet(orders)
+    for name, path in zip(("naive", "hardened"), configs, strict=True):
         path.write_text(_CONFIG.format(function=f"{name}_revenue"), encoding="utf-8")
-        configs.append(path)
     return configs[0], configs[1]

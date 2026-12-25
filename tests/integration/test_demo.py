@@ -57,6 +57,36 @@ def test_the_demo_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert {json.loads(p.read_text())["status"] for p in written} == {"failed", "passed"}
 
 
+@pytest.mark.parametrize(
+    "link",
+    [
+        ".pipefault",
+        ".pipefault/demo",
+        ".pipefault/demo/runs",
+        ".pipefault/demo/naive.yaml",
+        ".pipefault/demo/orders.parquet",
+    ],
+)
+def test_the_demo_does_not_write_through_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    """Git stores links, so a cloned project could point one at any file."""
+    kept = tmp_path / "kept"
+    path = tmp_path / "project" / link
+    path.parent.mkdir(parents=True)
+    if path.suffix:
+        kept.write_text("mine")
+    else:
+        kept.mkdir()
+    path.symlink_to(kept, target_is_directory=kept.is_dir())
+
+    result = demo(tmp_path / "project", monkeypatch)
+
+    assert result.exit_code == 4
+    assert "is a link" in result.stderr
+    assert not list(kept.iterdir()) if kept.is_dir() else kept.read_text() == "mine"
+
+
 def test_the_demo_can_be_repeated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert demo(tmp_path, monkeypatch).exit_code == 0
     assert demo(tmp_path, monkeypatch).exit_code == 0

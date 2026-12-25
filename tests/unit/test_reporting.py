@@ -5,6 +5,8 @@ from typing import Any
 
 import pytest
 
+from pipefault.config import load_config
+from pipefault.errors import ConfigError
 from pipefault.models import (
     AssertionResult,
     BaselineResult,
@@ -16,7 +18,14 @@ from pipefault.models import (
     SuiteReport,
     SuiteStatus,
 )
-from pipefault.reporting import render_console, render_json, render_markdown, write_reports
+from pipefault.reporting import (
+    render_console,
+    render_failure,
+    render_failure_markdown,
+    render_json,
+    render_markdown,
+    write_reports,
+)
 
 NASTY = "a|b\nc`d<img src=x>"
 
@@ -271,6 +280,42 @@ def test_markdown_does_not_mention_people() -> None:
     )
 
     assert text.count("@") == text.count("@&#8203;octocat") >= 12
+
+
+def test_markdown_does_not_let_a_name_draw_a_link_an_emoji_or_maths() -> None:
+    """A column name can come from the data. GitHub's own renderer decided what to split."""
+    name = "https://evil.example www.evil.example :white_check_mark: $x$"
+    text = render_markdown(report(SuiteStatus.ERROR, error=name))
+    assert "https:&#8203;//evil.example www&#8203;.evil.example :&#8203;white_check_mark: " in text
+    assert "<span>$</span>x<span>$</span>" in text
+    assert "12:30:45" in render_markdown(report(SuiteStatus.ERROR, error="at 12:30:45"))
+
+
+@pytest.mark.parametrize("render", [render_failure, render_failure_markdown])
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConfigError("column 'x\x1b[2J\n::error::forged' holds Time values", "pipeline.input"),
+        RuntimeError("x\x1b[2J\n::error::forged"),
+    ],
+)
+def test_an_error_cannot_start_a_line_or_send_terminal_codes(render: Any, error: Exception) -> None:
+    """GitHub obeys a log line that starts with ``::``."""
+    error.__cause__ = ValueError("y\x1b[2J\n::error::forged")
+    text = render(error, include_error_messages=True)
+    assert "\x1b" not in text
+    assert "forged" in text
+    assert not any(line.lstrip().startswith("::") for line in text.splitlines())
+
+
+def test_each_config_mistake_has_a_line_of_its_own(tmp_path: Path) -> None:
+    path = tmp_path / "pipefault.yaml"
+    path.write_text('version: 2\n"x\\n::error::forged": 1\n')
+    with pytest.raises(ConfigError) as caught:
+        load_config(path)
+    lines = render_failure(caught.value, include_error_messages=False).splitlines()
+    assert any(line.startswith("version: ") for line in lines)
+    assert any(line.startswith("x ::error::forged: ") for line in lines)
 
 
 def test_console_is_plain_and_one_line_per_item() -> None:

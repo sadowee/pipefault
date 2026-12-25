@@ -208,15 +208,19 @@ def load_callable(spec: str, base_dir: Path) -> Callable[..., Any]:
     module_name, _, function_name = spec.partition(":")
     try:
         module = importlib.import_module(module_name)
-    except (ImportError, SyntaxError) as error:  # these name code, never data
-        reason = str(error)
+    except (ImportError, SyntaxError) as error:
+        # Python's own messages name a module or a file, never data. Others can say anything.
+        source = error.filename if isinstance(error, SyntaxError) else error.name
+        pythons_own = type(error).__module__ == "builtins" and source
+        relative = str(error).startswith("attempted relative import")  # Python leaves out the name
+        reason = f": {error}" if pythons_own or relative else ""
         if isinstance(error, ImportError) and error.path:  # Python quotes the module's full path
             shown = shown_path(Path(error.path), base_dir)
             # The real path goes first, as it can contain the other: /private/tmp and /tmp.
             for full in (os.path.realpath(error.path), str(error.path)):
                 reason = reason.replace(full, shown)
         raise ConfigError(
-            f"importing '{module_name}' raised {type(error).__name__}: {reason}", _CALLABLE
+            f"importing '{module_name}' raised {type(error).__name__}{reason}", _CALLABLE
         ) from error
     except KeyboardInterrupt:
         raise

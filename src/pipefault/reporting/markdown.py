@@ -19,16 +19,20 @@ from pipefault.reporting.console import (
 
 _SPECIAL = str.maketrans(
     # GitHub turns even an escaped @name into a mention, unless something invisible splits it.
-    {"&": "&amp;", "<": "&lt;", ">": "&gt;", "@": "@&#8203;"}
+    # An escaped $ still starts maths, unless it has an element of its own.
+    {"&": "&amp;", "<": "&lt;", ">": "&gt;", "@": "@&#8203;", "$": "<span>$</span>"}
     | {char: f"\\{char}" for char in "\\`*[]|~#"}
 )
 # An underscore inside a word is literal in GitHub Markdown; only the others need escaping.
 _EDGE_UNDERSCORE = re.compile(r"(?<![^\W_])_|_(?![^\W_])")
+# Where a web address or an emoji such as :tada: can be split to keep it plain text.
+_LINK_OR_EMOJI = re.compile(r":(?=//|(?!\d\d:)[\w+-]+:)|(?<=www)(?=\.)")
 
 
 def _escape(text: str) -> str:
     """Make user text safe in headings, table cells and list items."""
-    return _EDGE_UNDERSCORE.sub(r"\\_", one_line(text).translate(_SPECIAL))
+    escaped = _EDGE_UNDERSCORE.sub(r"\\_", one_line(text).translate(_SPECIAL))
+    return _LINK_OR_EMOJI.sub(r"\g<0>&#8203;", escaped)
 
 
 def _bullets(lines: list[str]) -> list[str]:
