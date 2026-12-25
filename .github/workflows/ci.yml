@@ -24,7 +24,8 @@ jobs:
           - os: ubuntu-latest
             python-version: "3.14"
             pins: ""
-          - os: macos-latest
+          # An Intel Mac, because GitHub kept jobs for its ARM ones waiting until they were cancelled.
+          - os: macos-15-intel
             python-version: "3.14"
             pins: ""
           - os: windows-latest

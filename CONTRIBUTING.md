@@ -17,7 +17,7 @@ pip install --upgrade pip
 pip install -e . --group dev
 ```
 
-On Windows, activate with `.venv\Scripts\activate` instead.
+On Windows, use `python` instead of `python3`, and activate with `.venv\Scripts\activate`. If PowerShell refuses to run it, use Command Prompt.
 
 ## Spark tests
 
