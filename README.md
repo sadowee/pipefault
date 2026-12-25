@@ -135,9 +135,41 @@ It fails when `pipefault run` would. If the suite checked nothing, the test is s
 | Late or unordered data | `late_events`, `shuffle_rows` |
 | Changed values | `numeric_shift`, `category_shift`, `outliers` |
 | **[Checks](docs/configuration.md#how-checks-work)** | `not_null`, `unique`, `matches_baseline`, `row_count`, `column_exists`, `allowed_values`, `numeric_range`, `schema_matches` |
+| **[Drift checks](docs/detectors.md)** on the input | `ks`, `psi`, `jensen_shannon`, `robust_zscore` |
 | **Dataframes** | Polars |
 
-Drift detectors and Spark are planned. The [design](docs/superpowers/specs/2026-12-24-foundation-design.md) has the details.
+Spark is planned. The [design](docs/superpowers/specs/2026-12-24-foundation-design.md) has the details.
+
+## Has the input changed?
+
+A `drift` section compares the input with data from a period you trust:
+
+```yaml
+drift:
+  reference: data/reference.parquet
+  checks:
+    - type: psi
+      columns: [amount, status]
+```
+
+pipefault also runs each check on the faulted inputs, and reports which faults it noticed. Drift is a warning unless you set `blocking: true`. The [guide](docs/detectors.md) helps you choose a detector and a threshold.
+
+A drift check needs a large enough difference *and* enough data to rule out chance. The usual rule for PSI, "above 0.2 is drift", looks only at the first. Here nothing changed, so every alarm is false:
+
+<!-- benchmark: psi rule -->
+| Rows a side | Above threshold, 0.5 added | Above threshold, floored | Chi-square estimate | pipefault alarms | pipefault not enough data |
+| --- | --- | --- | --- | --- | --- |
+| 50 | 74.3% (72.9 to 75.6) | 85.3% (84.2 to 86.4) | 83.431% | 0.4% (0.3 to 0.7) | 73.8% |
+| 100 | 29.5% (28.1 to 30.9) | 38.4% (36.9 to 39.9) | 35.048% | 0.9% (0.6 to 1.2) | 28.6% |
+| 200 | 1.6% (1.2 to 2.0) | 2.1% (1.7 to 2.6) | 1.791% | 0.8% (0.6 to 1.2) | 0.8% |
+| 500 | 0.0% (0.0 to 0.1) | 0.0% (0.0 to 0.1) | under 0.001% | 0.0% (0.0 to 0.1) | 0.0% |
+<!-- end benchmark: psi rule -->
+
+"Not enough data" is reported as skipped, never as a pass. This is synthetic data: 10 bins, normally distributed numbers, seed 0, NumPy and other versions as in the [report](benchmarks/results/report.md). To run it again from a clone:
+
+```bash
+python -m benchmarks.run --seed 0 --trials 1000
+```
 
 ## Limits and safety
 
