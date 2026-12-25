@@ -91,6 +91,8 @@ def init(
 ) -> None:
     """Create a starter config. Never overwrites a file."""
     try:
+        if config.is_symlink():  # Windows would follow a link to nowhere and create its target
+            raise FileExistsError
         with config.open("x", encoding="utf-8", newline="\n") as file:
             file.write(STARTER_CONFIG)
     except FileExistsError as error:
