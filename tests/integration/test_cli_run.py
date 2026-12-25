@@ -95,6 +95,50 @@ def test_colour_is_for_terminals_unless_turned_off(
     assert Path(saved.removeprefix(" Report  ")).is_file()  # whole, so that it can be copied
 
 
+def test_a_tiny_terminal_still_shows_the_reason(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "20")
+    screen = Terminal()
+    monkeypatch.setattr(sys, "stdout", screen)
+
+    with pytest.raises(typer.Exit):
+        cli.run(make_project(assertions=UNIQUE).config)
+
+    assert "unique(order_id): " in screen.getvalue()
+
+
+def test_errors_in_a_terminal_go_to_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    out, err = Terminal(), Terminal()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+
+    with pytest.raises(typer.Exit):
+        cli.run(Path("nope.yaml"))
+
+    assert "CONFIG ERROR" in err.getvalue()
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    ("options", "code"),
+    [({}, 0), ({"assertions": UNIQUE}, 1), ({"scenarios": "  - {type: nope}"}, 2)],
+)
+def test_closed_output_does_not_change_the_exit_code(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, options: dict[str, str], code: int
+) -> None:
+    """Python has no stdout or stderr when a job starts with them closed."""
+    project = make_project(**options)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+
+    with pytest.raises(typer.Exit) as exit_:
+        cli.run(project.config)
+
+    assert exit_.value.exit_code == code
+
+
 def test_nothing_is_coloured_when_piped(
     make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
 ) -> None:

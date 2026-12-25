@@ -385,10 +385,41 @@ def test_marks_go_before_the_words() -> None:
             report(SuiteStatus.ERROR, error="it broke"),
             " ERROR  The harness failed, so this run proves nothing: it broke",
         ),
+        (
+            report(SuiteStatus.PASSED, error="it broke"),
+            " ERROR  The harness failed, so this run proves nothing: it broke",
+        ),
     ],
 )
 def test_the_first_line_says_how_it_went(result: SuiteReport, first_line: str) -> None:
     assert render_console(result).splitlines()[0] == first_line
+
+
+def test_a_harness_error_does_not_end_with_a_count_of_passes() -> None:
+    assert "\n 1 passed\n" in render_console(report())
+    assert "\n 1 passed\n" not in render_console(report(SuiteStatus.ERROR, error="it broke"))
+
+
+def test_a_clean_input_without_checks_says_nothing_was_checked() -> None:
+    unchecked = BaselineResult(status=Status.SKIPPED, rows_in=5, rows_out=5)
+    text = render_console(report(baseline=unchecked))
+    assert "clean input     5 rows in, 5 rows out, nothing was checked\n" in text
+
+
+def test_a_pipeline_error_message_stays_on_its_line() -> None:
+    failure = PipelineFailure(exception_type="E", location=None, message="a\x1b[31m\n::error::b")
+    text = render_console(report(scenarios=[scenario(assertions=[], pipeline_failure=failure)]))
+    assert "\n            E: a [31m ::error::b\n" in text
+
+
+@pytest.mark.parametrize("setting", ["FORCE_COLOR", "TTY_COMPATIBLE"])
+def test_plain_text_is_not_wrapped_whatever_the_environment(
+    monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    expected = render_console(failed_report())
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.setenv(setting, "1")
+    assert render_console(failed_report()) == expected
 
 
 def test_a_pass_whose_output_changed_still_says_so() -> None:

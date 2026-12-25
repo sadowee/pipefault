@@ -92,6 +92,11 @@ def test_drift_blocks_only_when_asked(
 
     assert (only(report).status, report.status, report.exit_code) == (status, status, code)
     assert [scenario.status for scenario in report.scenarios] == ["passed"]
+    first_line = render_console(report).splitlines()[0]
+    drift = (
+        f" {status.upper()}  Drift checks on the clean input: 1 {status}. 1 of 1 scenario passed."
+    )
+    assert first_line.startswith(drift)
 
 
 def test_an_invalid_baseline_wins_over_drift(make_project: MakeProject) -> None:

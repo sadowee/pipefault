@@ -151,8 +151,11 @@ def _heading(title: str, text: str) -> RenderableType:
 def _show(view: RenderableType, *, err: bool = False) -> None:
     """Print in colour and to the width of a terminal, or as plain text anywhere else."""
     stream = sys.stderr if err else sys.stdout
-    if stream.isatty():
-        Console(file=stream, highlight=False, force_jupyter=False).print(view)
+    if stream is not None and stream.isatty():
+        console = Console(file=stream, highlight=False, force_jupyter=False)
+        # Columns do not fit in less, and Rich would cut the reason off. The terminal wraps it.
+        console.width = max(console.width, 60)
+        console.print(view)
     else:
         typer.echo(plain(view), nl=False, err=err)
 
@@ -163,7 +166,7 @@ def _show_error(text: str) -> None:
 
 def _can_print_marks() -> bool:
     try:
-        MARKS.encode(sys.stdout.encoding or "utf-8")
+        MARKS.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
     except UnicodeEncodeError:
         return False
     return True

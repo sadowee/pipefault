@@ -188,7 +188,12 @@ def plain(view: RenderableType) -> str:
     """The text of a view: no colour codes, and no line wrapped or cut."""
     file = StringIO()
     Console(
-        file=file, width=1_000_000, color_system=None, legacy_windows=False, force_jupyter=False
+        file=file,
+        width=1_000_000,
+        height=25,  # Rich ignores the width without it if TERM=dumb
+        color_system=None,
+        legacy_windows=False,
+        force_jupyter=False,
     ).print(view)
     return "".join(f"{line.rstrip()}\n" for line in file.getvalue().splitlines())
 
@@ -206,11 +211,12 @@ def report_view(report: SuiteReport, *, marks: bool) -> RenderableType:
     """The verdict, then the clean input and each scenario with its problems beneath."""
     baseline = report.baseline
     problem = [Text(one_line(baseline.problem))] if baseline.problem else []
+    unchecked = ", nothing was checked" if baseline.status is Status.SKIPPED else ""
     items = [
         _Item(
             baseline.status,
             "clean input",
-            Text(_baseline_rows(report)),
+            Text(f"{_baseline_rows(report)}{unchecked}"),
             problem + _problems(baseline.assertions, baseline.pipeline_failure, marks),
         )
     ]
@@ -227,7 +233,7 @@ def report_view(report: SuiteReport, *, marks: bool) -> RenderableType:
             *_rows([_drift(check) for check in report.drift.checks], marks),
             _GAP,
         ]
-    if report.scenarios:
+    if report.scenarios and not _harness_failed(report):
         parts.append(_coloured_counts(scenario.status for scenario in report.scenarios))
     parts.append(Text(", ".join(run_facts(report, one_line)), "dim"))
     return Group(badge(status, _first_line(report)), *(_indent(part, 1) for part in parts))
@@ -258,10 +264,14 @@ def _first_line(report: SuiteReport) -> str:
     )
     if skipped:
         line += f", {skipped} check{'s' if skipped != 1 else ''} skipped"
+    sentences = [line]
+    if drift := _drift_sentence(report).strip(" ."):
+        # When only the drift checks explain the verdict, they come first.
+        scenarios_are_fine = worst in (Status.PASSED, Status.SKIPPED)
+        sentences.insert(0 if scenarios_are_fine else 1, drift)
     if report.status is SuiteStatus.WARNING:
-        line += ". Only non-blocking checks failed."
-    drift = _drift_sentence(report)
-    return f"{line.rstrip('.')}.{drift}" if drift else line
+        sentences.append("Only non-blocking checks failed")
+    return ". ".join(sentences) + ("." if len(sentences) > 1 else "")
 
 
 def _scenario(scenario: ScenarioResult, marks: bool) -> _Item:

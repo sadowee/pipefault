@@ -38,9 +38,9 @@ With many rows, tiny and harmless differences pass the second test. With few row
 | Outcome | Shown as | Exit code |
 |---|---|---|
 | Both true | `warning`, or `failed` with `blocking: true` | 0, or 1 if it blocks |
-| Large, but chance could explain it | `skipped (not enough data)` | 0 |
+| Large, but chance could explain it | `skipped`, not enough data | 0 |
 | Not above the threshold | `passed` | 0 |
-| The columns cannot be compared | `skipped (not compared)`, with the reason | 0 |
+| The columns cannot be compared | `skipped`, not compared, with the reason | 0 |
 | The detector itself failed | `error` | 4 |
 
 `passed` means that no difference above the threshold was found. It does not prove that nothing changed.
