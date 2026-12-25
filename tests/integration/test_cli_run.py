@@ -71,12 +71,15 @@ class Terminal(StringIO):
         return True
 
 
-@pytest.mark.parametrize("setting", ["", "1"])
+@pytest.mark.parametrize("no_color", [False, True])
 def test_colour_is_for_terminals_unless_turned_off(
-    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, setting: str
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, no_color: bool
 ) -> None:
-    for name, value in {"TERM": "xterm-256color", "NO_COLOR": setting, "COLUMNS": "60"}.items():
-        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "60")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    if no_color:
+        monkeypatch.setenv("NO_COLOR", "1")
     screen = Terminal()
     monkeypatch.setattr(sys, "stdout", screen)
     project = make_project()
@@ -86,7 +89,7 @@ def test_colour_is_for_terminals_unless_turned_off(
 
     shown = screen.getvalue()
     assert "passed" in shown
-    assert ("[32m" in shown) is (setting == "")
+    assert ("[32m" in shown) is not no_color
     *lines, saved = re.sub(r"\x1b\[[\d;]*m", "", shown).splitlines()
     assert max(map(len, lines)) <= 60
     assert Path(saved.removeprefix(" Report  ")).is_file()  # whole, so that it can be copied

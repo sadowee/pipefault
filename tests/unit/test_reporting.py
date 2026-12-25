@@ -1,6 +1,5 @@
 import json
 import re
-from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -399,9 +398,7 @@ def test_a_pass_whose_output_changed_still_says_so() -> None:
 
 
 def in_a_terminal(result: SuiteReport, width: int) -> str:
-    screen = Console(
-        file=StringIO(), force_terminal=True, color_system="standard", width=width, highlight=False
-    )
+    screen = Console(force_terminal=True, color_system="standard", no_color=False, width=width)
     with screen.capture() as shown:
         screen.print(report_view(result, marks=True))
     return shown.get()
