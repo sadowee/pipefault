@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 import polars as pl
@@ -52,7 +52,7 @@ class Outliers(Scenario):
             ),
         )
 
-    def _plan(self, frame: pl.DataFrame) -> tuple[pl.Series, np.ndarray]:
+    def _plan(self, frame: pl.DataFrame) -> tuple[pl.Series, np.ndarray[Any, Any]]:
         """Return the target values, and the rows that would move outwards to them."""
         values = finite_values(frame, self.column)
         present = values.drop_nulls()
