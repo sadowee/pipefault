@@ -22,9 +22,10 @@ _CALLABLE = "pipeline.callable"
 _INPUT = "pipeline.input"
 
 
-def load_frame(path: Path) -> pl.DataFrame:
+def load_frame(path: Path, setting: str = _INPUT) -> pl.DataFrame:
+    """Read a dataset. ``setting`` is the one to blame if it cannot be read."""
     if not path.is_file():
-        raise ConfigError(f"{path} does not exist", _INPUT)
+        raise ConfigError(f"{path} does not exist", setting)
     try:
         match path.suffix.lower():
             case ".parquet":
@@ -33,8 +34,8 @@ def load_frame(path: Path) -> pl.DataFrame:
                 # Read every row before choosing types, so a late value cannot change the outcome.
                 return pl.read_csv(path, try_parse_dates=True, infer_schema_length=None)
     except (pl.exceptions.PolarsError, OSError) as error:
-        raise ConfigError(f"cannot read {path} ({type(error).__name__})", _INPUT) from error
-    raise ConfigError(f"{path.name} must be a Parquet or CSV file", _INPUT)
+        raise ConfigError(f"cannot read {path} ({type(error).__name__})", setting) from error
+    raise ConfigError(f"{path.name} must be a Parquet or CSV file", setting)
 
 
 def file_sha256(path: Path) -> str:

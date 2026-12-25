@@ -1,8 +1,8 @@
 """Runs a suite and decides what each result means.
 
-Every status decision lives here. The central rule is who caused a problem: an exception
-from the user's transformation is a finding about their pipeline, and an exception from
-anything else is an error in the harness, which proves nothing about the pipeline.
+Every status decision about the pipeline lives here. The central rule is who caused a problem:
+an exception from the user's transformation is a finding about their pipeline, and an exception
+from anything else is an error in the harness, which proves nothing about the pipeline.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import traceback
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +26,15 @@ from pipefault import __version__
 from pipefault.assertions.base import Assertion, CheckOutcome
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import Config, LoadedConfig
+from pipefault.drift import DriftChecks
 from pipefault.engines import Engine, get_engine
 from pipefault.errors import BadReturnError, ConfigError
 from pipefault.loading import file_sha256, import_path, load_callable, load_frame
 from pipefault.models import (
     AssertionResult,
     BaselineResult,
+    DriftObservation,
+    DriftReport,
     InputInfo,
     PipelineFailure,
     RunInfo,
@@ -55,7 +59,15 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
     config, base_dir = loaded.config, loaded.base_dir
     input_path = base_dir / config.pipeline.input
     frame = load_frame(input_path)
-    sha256 = file_sha256(input_path)
+    input_info = _input_info(input_path, base_dir, frame)
+
+    drift = None
+    if config.drift is not None:
+        reference_path = base_dir / config.drift.reference
+        reference = load_frame(reference_path, "drift.reference")
+        reference_info = _input_info(reference_path, base_dir, reference)
+        drift = DriftChecks(config.drift, reference, frame)
+        drift.check_fit()
 
     with import_path(base_dir):
         transform = load_callable(config.pipeline.callable, base_dir)
@@ -64,39 +76,45 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
             transform, get_engine(config.pipeline.engine), base_dir, include_error_messages
         )
         baseline, clean_output = _run_baseline(pipeline, config.assertions, frame)
+        drift_checks = drift.on_clean_input() if drift else []
+
+        def observe(faulted: pl.DataFrame) -> list[DriftObservation]:
+            return drift.on_faulted_input(faulted, drift_checks) if drift else []
+
         scenarios = [
-            _run_scenario(pipeline, scenario, config, frame, clean_output)
+            _run_scenario(pipeline, scenario, config, frame, clean_output, observe)
             for scenario in config.scenarios
             if clean_output is not None
         ]
 
     error = None
-    if not input_path.is_file() or file_sha256(input_path) != sha256:
+    if _changed(input_path, input_info):
         error = "the input file changed during the run, so results cannot be trusted"
+    elif drift and _changed(reference_path, reference_info):
+        error = "the reference file changed during the run, so results cannot be trusted"
     return SuiteReport(
         run=RunInfo(
             id=f"{started:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}",
             started_at=started.isoformat(timespec="seconds"),
             duration_seconds=round(time.perf_counter() - clock, 3),
         ),
-        status=_suite_status(baseline, clean_output is not None, scenarios, error),
+        status=_suite_status(
+            baseline, clean_output is not None, scenarios, [c.status for c in drift_checks], error
+        ),
         seed=config.run.seed,
         callable=config.pipeline.callable,
         engine=config.pipeline.engine,
-        input=InputInfo(
-            path=_shown_path(input_path, base_dir),
-            sha256=sha256,
-            rows=frame.height,
-            columns=frame.width,
-        ),
+        input=input_info,
         versions={
             "pipefault": __version__,
             "python": platform.python_version(),
             "numpy": np.__version__,
             "polars": pl.__version__,
-        },
+        }
+        | ({"scipy": version("scipy")} if drift else {}),
         baseline=baseline,
         scenarios=scenarios,
+        drift=DriftReport(reference=reference_info, checks=drift_checks) if drift else None,
         not_run=[] if clean_output is not None else [s.id for s in config.scenarios],
         error=error,
     )
@@ -209,6 +227,7 @@ def _run_scenario(
     config: Config,
     frame: pl.DataFrame,
     clean_output: pl.DataFrame,
+    observe_drift: Callable[[pl.DataFrame], list[DriftObservation]],
 ) -> ScenarioResult:
     facts: dict[str, Any] = {
         "id": scenario.id,
@@ -234,6 +253,7 @@ def _run_scenario(
         "rows_affected": injection.rows_affected,
         "columns_affected": list(injection.columns_affected),
         "summary": injection.summary,
+        "drift": observe_drift(injection.frame),
     }
 
     output = pipeline.run(injection.frame)
@@ -353,16 +373,35 @@ def _count_checks(checks: list[AssertionResult]) -> str:
 
 
 def _suite_status(
-    baseline: BaselineResult, usable: bool, scenarios: list[ScenarioResult], error: str | None
+    baseline: BaselineResult,
+    usable: bool,
+    scenarios: list[ScenarioResult],
+    drift: list[Status],
+    error: str | None,
 ) -> SuiteStatus:
     if baseline.status is Status.FAILED:
         return SuiteStatus.BASELINE_INVALID
-    if error is not None or not usable:
+    if error is not None or not usable or Status.ERROR in drift:
         return SuiteStatus.ERROR
     status = _worst(scenario.status for scenario in scenarios)
     if status is not Status.ERROR and baseline.status is Status.WARNING:
         status = _worst([status, Status.WARNING])
+    # A drift pass or skip says nothing about the pipeline, so it cannot change the result.
+    status = _worst([status, *(s for s in drift if s in (Status.FAILED, Status.WARNING))])
     return SuiteStatus(status.value)
+
+
+def _input_info(path: Path, base_dir: Path, frame: pl.DataFrame) -> InputInfo:
+    return InputInfo(
+        path=_shown_path(path, base_dir),
+        sha256=file_sha256(path),
+        rows=frame.height,
+        columns=frame.width,
+    )
+
+
+def _changed(path: Path, before: InputInfo) -> bool:
+    return not path.is_file() or file_sha256(path) != before.sha256
 
 
 def _shown_path(path: Path, base_dir: Path) -> str:

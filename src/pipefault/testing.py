@@ -53,7 +53,9 @@ def check_suite(
         pytest.fail(text, pytrace=False)
     if report.status is SuiteStatus.SKIPPED:
         pytest.skip("pipefault: nothing was checked")
-    checks = [*report.baseline.assertions, *(c for s in report.scenarios for c in s.assertions)]
-    if report.status is SuiteStatus.WARNING or any(c.status is Status.SKIPPED for c in checks):
+    statuses = [c.status for c in report.baseline.assertions]
+    statuses += [c.status for s in report.scenarios for c in s.assertions]
+    statuses += [c.status for c in report.drift.checks] if report.drift else []
+    if report.status is SuiteStatus.WARNING or Status.SKIPPED in statuses:
         warnings.warn(text, PipefaultWarning, stacklevel=2)
     return report

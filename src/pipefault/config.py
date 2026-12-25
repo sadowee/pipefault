@@ -21,6 +21,10 @@ from pipefault.assertions.builtins import (
     SchemaMatches,
     Unique,
 )
+from pipefault.detectors.jensen_shannon import JensenShannon
+from pipefault.detectors.ks import KS
+from pipefault.detectors.psi import PSI
+from pipefault.detectors.robust_zscore import RobustZScore
 from pipefault.errors import ConfigError
 from pipefault.scenarios.batch import EmptyBatch, TruncatedBatch
 from pipefault.scenarios.distribution import CategoryShift, NumericShift
@@ -30,7 +34,7 @@ from pipefault.scenarios.null_spike import NullSpike
 from pipefault.scenarios.outliers import Outliers
 from pipefault.scenarios.schema import AddColumn, CastColumn, DropColumn, RenameColumn
 
-# These unions are the registries: a new scenario or assertion is added here.
+# These unions are the registries: a new scenario, assertion or detector is added here.
 AnyScenario = Annotated[
     DuplicateRows
     | NullSpike
@@ -59,6 +63,11 @@ AnyAssertion = Annotated[
     Field(discriminator="type"),
 ]
 
+AnyDriftCheck = Annotated[
+    KS | PSI | JensenShannon | RobustZScore,
+    Field(discriminator="type"),
+]
+
 
 class _Section(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -82,12 +91,25 @@ def _at_least_one(scenarios: tuple[AnyScenario, ...]) -> tuple[AnyScenario, ...]
     return scenarios
 
 
+def _at_least_one_check(checks: tuple[AnyDriftCheck, ...]) -> tuple[AnyDriftCheck, ...]:
+    if not checks:
+        raise ValueError("needs at least one drift check")
+    return checks
+
+
+class DriftConfig(_Section):
+    reference: Path
+    """Data from a period the user trusts, in the same shape as the input."""
+    checks: Annotated[tuple[AnyDriftCheck, ...], AfterValidator(_at_least_one_check)]
+
+
 class Config(_Section):
     version: Literal[1]
     pipeline: PipelineConfig
     run: RunConfig = RunConfig()
     scenarios: Annotated[tuple[AnyScenario, ...], AfterValidator(_at_least_one)]
     assertions: tuple[AnyAssertion, ...] = ()
+    drift: DriftConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -164,8 +186,9 @@ def _as_config_error(error: ValidationError) -> ConfigError:
 def _path(loc: Sequence[int | str]) -> str:
     """Turn ``("scenarios", 1, "null_spike", "fraction")`` into ``scenarios[1].fraction``."""
     parts = list(loc)
-    if len(parts) > 2 and parts[0] in ("scenarios", "assertions"):
-        del parts[2]  # Pydantic adds the entry's type, which is not in the user's file.
+    entry = 3 if parts[:2] == ["drift", "checks"] else 2
+    if len(parts) > entry and parts[0] in ("scenarios", "assertions", "drift"):
+        del parts[entry]  # Pydantic adds the entry's type, which is not in the user's file.
     path = ""
     for part in parts:
         path += f"[{part}]" if isinstance(part, int) else f".{part}" if path else part
