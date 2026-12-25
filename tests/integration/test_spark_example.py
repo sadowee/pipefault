@@ -4,6 +4,7 @@ import re
 import runpy
 import shlex
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -76,3 +77,21 @@ def test_the_naive_version_fails_only_the_comparison(example: Path) -> None:
     text = (example / "README.md").read_text(encoding="utf-8")
     assert checks["matches_baseline"].message in text
     assert nulls.status == Status.FAILED
+
+
+def test_the_databricks_check_passes_here(
+    example: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Databricks puts the notebook's folder on the import path and provides ``spark``."""
+    from pyspark.sql import SparkSession
+
+    monkeypatch.syspath_prepend(example)
+    session = SparkSession.builder.getOrCreate()
+    try:
+        runpy.run_path("databricks_check.py", init_globals={"spark": session})
+    finally:  # a later suite may have a package of the same name
+        for name in [n for n in sys.modules if n.partition(".")[0] == "pipelines"]:
+            del sys.modules[name]
+
+    assert "All 5 checks passed" in capsys.readouterr().out
+    assert not session.catalog.tableExists("pipefault_check")
