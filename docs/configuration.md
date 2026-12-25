@@ -100,7 +100,7 @@ You need the `spark` extra and Java 17, or Java 21 with Spark 4. Spark support i
 pip install "pipefault[spark]"
 ```
 
-Tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3, on Linux. Spark on Windows is untested.
+Tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3 on Linux, and on 4.3 on Windows. On Windows, Spark cannot save tables or files without [extra Hadoop programs](https://cwiki.apache.org/confluence/display/HADOOP2/WindowsProblems). pipefault does not need them, and neither does a function that only takes and returns a dataframe.
 
 ### The Spark session
 

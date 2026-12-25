@@ -52,8 +52,8 @@ jobs:
       - run: pytest
 
   spark:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    timeout-minutes: 25  # Windows needs 12
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +76,10 @@ jobs:
             java: "17"
           # The newest, as in 19.
           - python-version: "3.14"
+            pyspark: "4.3.*"
+            java: "21"
+          - os: windows-latest
+            python-version: "3.12"
             pyspark: "4.3.*"
             java: "21"
     steps:

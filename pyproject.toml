@@ -37,7 +37,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-spark = ["pyspark>=3.5"]
+# Windows and small Linux images have no time zone data, which timestamps with a zone need.
+spark = ["pyspark>=3.5", "tzdata"]
 
 [project.urls]
 Repository = "https://github.com/sadowee/pipefault"

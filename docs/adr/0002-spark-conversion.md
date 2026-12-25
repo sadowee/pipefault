@@ -21,7 +21,7 @@ Starting Spark took 3.3 s. Every column type we support came back equal, but onl
 - Send rows with an explicit schema, and let Spark verify them. Without that check Spark turned some wrong values into null.
 - Give each column the type Spark would choose when reading the same Parquet file.
 - Convert the values that differ: unsigned 64-bit integers to decimals on the way in, and Spark's `Row` objects to dictionaries on the way out.
-- Before collecting, have Spark cast timestamps to ones without a zone, in UTC. `collect()` alone returns them in the computer's own time zone, and Python cannot convert the first and last days it supports.
+- Before collecting, have Spark write timestamps as text, in UTC. `collect()` alone returns them in the computer's own time zone, and Python cannot convert the first and last days it supports. On Windows it cannot convert any time before 1970 or after the year 3000.
 - On a session we start, turn off Arrow for Python functions. Spark 4.3 turns it on, which needs PyArrow and warns without it.
 - Give Spark's helper processes the same Python and the same import path as pipefault, through `PYSPARK_PYTHON` and the context's `environment`. The two other settings we tried let a second suite silently run the first suite's code. The standard library goes first in that path, or a `random.py` in the project breaks Spark. A value unique to each suite makes Spark start new helper processes, because old ones keep the code they imported.
 - Before each run, remove the temporary views and undo the SQL settings that the last run left. Otherwise one scenario can change the result of the next.
