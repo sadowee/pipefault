@@ -176,3 +176,15 @@ def test_unreadable_files_are_config_errors(tmp_path: Path, text: str) -> None:
 def test_a_missing_file_is_a_config_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="does not exist"):
         load_config(tmp_path / "nope.yaml")
+
+
+@pytest.mark.parametrize("invalid", ["null", '"null"', "~"])
+def test_yaml_null_counts_as_a_setting(tmp_path: Path, invalid: str) -> None:
+    text = VALID[: VALID.index("scenarios:")] + (
+        "scenarios:\n"
+        f"  - {{type: cast_column, column: a, to: Int64, invalid: {invalid}, expect: rejection}}\n"
+    )
+
+    (scenario,) = load_config(write(tmp_path, text)).config.scenarios
+
+    assert scenario.model_dump()["invalid"] == "null"

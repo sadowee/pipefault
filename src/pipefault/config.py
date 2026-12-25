@@ -13,11 +13,23 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.assertions.builtins import NotNull, Unique
 from pipefault.errors import ConfigError
+from pipefault.scenarios.batch import EmptyBatch, TruncatedBatch
 from pipefault.scenarios.duplicates import DuplicateRows
 from pipefault.scenarios.null_spike import NullSpike
+from pipefault.scenarios.schema import AddColumn, CastColumn, DropColumn, RenameColumn
 
 # These unions are the registries: a new scenario or assertion is added here.
-AnyScenario = Annotated[DuplicateRows | NullSpike, Field(discriminator="type")]
+AnyScenario = Annotated[
+    DuplicateRows
+    | NullSpike
+    | DropColumn
+    | AddColumn
+    | RenameColumn
+    | CastColumn
+    | EmptyBatch
+    | TruncatedBatch,
+    Field(discriminator="type"),
+]
 AnyAssertion = Annotated[NotNull | Unique | MatchesBaseline, Field(discriminator="type")]
 
 
