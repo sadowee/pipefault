@@ -534,8 +534,10 @@ class FakeEngine(PolarsEngine):
         self,
         refuses: Callable[[pl.DataFrame], Exception | None] = lambda _: None,
         problem: str | None = None,
+        breakdown: bool = False,
     ) -> None:
         self.refuses, self.broken = refuses, problem
+        self.breakdown, self.closed = breakdown, 0
         self.checked: list[tuple[int, list[str]]] = []
 
     def check_input(self, frame: pl.DataFrame) -> None:
@@ -543,6 +545,12 @@ class FakeEngine(PolarsEngine):
 
     def problem(self) -> str | None:
         return self.broken
+
+    def close(self) -> None:
+        self.closed += 1
+
+    def is_breakdown(self, error: BaseException) -> bool:  # noqa: ARG002
+        return self.breakdown
 
     def to_native(self, frame: pl.DataFrame) -> pl.DataFrame:
         if error := self.refuses(frame):
@@ -675,3 +683,38 @@ def test_a_broken_engine_is_not_blamed_on_the_pipeline_on_clean_input(
     assert (report.status, report.exit_code) == (SuiteStatus.ERROR, 4)
     assert report.baseline.problem == "the engine stopped"
     assert report.baseline.pipeline_failure is None
+
+
+def test_a_breakdown_fails_the_scenario_and_is_never_a_rejection(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, FakeEngine(breakdown=True))
+
+    report = run(make_project(CRASH_ON_FAULT, scenarios=REJECT))
+
+    assert only(report).status == Status.FAILED
+    assert "a deliberate error was expected" in only(report).reason
+
+
+@pytest.mark.parametrize("fails", ["nothing", "module", "check"])
+def test_the_engine_is_closed_however_the_run_ends(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    engine = use(monkeypatch, FakeEngine())
+    project = make_project()
+    if fails == "module":
+        (project.root / f"{project.module}.py").write_text("raise RuntimeError\n")
+    if fails == "check":
+
+        def refuse(*_: object) -> None:
+            raise ConfigError("no", "pipeline.input")
+
+        monkeypatch.setattr(FakeEngine, "check_input", refuse)
+
+    if fails == "nothing":
+        run(project)
+    else:
+        with pytest.raises(ConfigError):
+            run(project)
+
+    assert engine.closed == 1

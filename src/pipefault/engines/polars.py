@@ -16,6 +16,12 @@ class PolarsEngine:
     def problem(self) -> str | None:
         return None
 
+    def close(self) -> None:
+        pass
+
+    def is_breakdown(self, error: BaseException) -> bool:  # noqa: ARG002
+        return False
+
     def check_input(self, frame: pl.DataFrame) -> None:
         pass
 

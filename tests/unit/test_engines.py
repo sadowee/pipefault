@@ -35,3 +35,10 @@ def test_polars_has_nothing_to_add_to_a_run() -> None:
     engine.check_input(pl.DataFrame({"a": [1]}))
     assert engine.problem() is None
     assert engine.versions == {}
+
+
+def test_polars_has_nothing_to_put_back_and_never_breaks_down() -> None:
+    engine = get_engine("polars")
+
+    engine.close()
+    assert engine.is_breakdown(ImportError("x")) is False

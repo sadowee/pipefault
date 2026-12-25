@@ -85,6 +85,21 @@ def make_project(tmp_path: Path) -> MakeProject:
     return make
 
 
+# Spark 3.5 leaves its result socket to the garbage collector, which pytest reports either as a
+# warning or as an exception that nothing could raise.
+_SPARK_35_SOCKET = (
+    r"ignore:unclosed <socket:ResourceWarning",
+    r"ignore:Exception ignored in. <socket:pytest.PytestUnraisableExceptionWarning",
+)
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        if item.get_closest_marker("spark"):
+            for ignored in _SPARK_35_SOCKET:
+                item.add_marker(pytest.mark.filterwarnings(ignored))
+
+
 def _java_runs() -> bool:
     """Asked first: PySpark leaks a pipe when Java fails to start, which fails the whole run."""
     home = os.environ.get("JAVA_HOME")

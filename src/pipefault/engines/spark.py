@@ -5,16 +5,17 @@ PySpark is an optional extra, so it is imported only inside the functions that n
 
 from __future__ import annotations
 
-import atexit
 import os
-import shutil
 import sys
-import tempfile
+import sysconfig
+import uuid
+from contextlib import suppress
 from typing import Any
 
 import polars as pl
 
 from pipefault.dtypes import dtype_name
+from pipefault.engines import spark_session
 from pipefault.errors import BadReturnError, ConfigError
 
 _TYPES: dict[type[pl.DataType], str] = {
@@ -43,18 +44,15 @@ _BACK = {
     if not polars.is_unsigned_integer() and polars not in (pl.Categorical, pl.Enum)
 }
 
-# Only for a session that we start. A session the user's code started is theirs.
-_SETTINGS = {
-    "spark.master": "local[2]",
-    "spark.driver.host": "127.0.0.1",
-    "spark.driver.bindAddress": "127.0.0.1",
-    "spark.ui.enabled": "false",
-    "spark.ui.showConsoleProgress": "false",
-    "spark.sql.session.timeZone": "UTC",
-    "spark.sql.shuffle.partitions": "2",
-    "spark.sql.execution.pythonUDF.arrow.enabled": "false",  # needs PyArrow, which we do not
-}
 _ZONE = "spark.sql.session.timeZone"
+# What Spark reports when a process of its own broke, which no transformation does on purpose.
+_BREAKDOWNS = (
+    "Python worker exited unexpectedly",
+    "java.lang.OutOfMemoryError",
+    "java.lang.StackOverflowError",
+)
+# The same, as the last line of a traceback from a Python worker.
+_WORKER_BREAKDOWNS = ("ImportError", "ModuleNotFoundError", "MemoryError", "RecursionError")
 
 
 class SparkEngine:
@@ -68,10 +66,20 @@ class SparkEngine:
                 'needs PySpark; install it with pip install "pipefault[spark]"',
                 "pipeline.engine",
             ) from error
+        self._python = os.environ.get("PYSPARK_PYTHON")
         # Spark's helper processes would otherwise use whichever python3 is on the path.
         os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+        self._unsilence = spark_session.silence_loggers()
         self._versions = {"pyspark": str(pyspark.__version__)}
         self._session: Any = None
+        self._suite = uuid.uuid4().hex
+        self._path: str | None = None  # the PYTHONPATH the session had for its workers
+        self._before_run: spark_session.State | None = None
+        self._on_close: tuple[Any, spark_session.State] | None = None
+        # A session from before the user's module is loaded. If Java is gone, _connect says so.
+        with suppress(Exception):
+            if session := spark_session.running():
+                self._on_close = (session, spark_session.snapshot(session))
 
     @property
     def versions(self) -> dict[str, str]:
@@ -94,14 +102,45 @@ class SparkEngine:
 
     def check_input(self, frame: pl.DataFrame) -> None:
         if self._session is None:
-            self._connect()
+            self._session = self._connect()
+            self._path = self._session.sparkContext.environment.get("PYTHONPATH")
+        environment = self._session.sparkContext.environment
         # So that the helper processes can import the user's modules, as this process can.
-        self._session.sparkContext.environment["PYTHONPATH"] = os.pathsep.join(sys.path)
+        # The standard library goes first, or a random.py in the project breaks Spark's worker.
+        environment["PYTHONPATH"] = os.pathsep.join([sysconfig.get_path("stdlib"), *sys.path])
+        # Spark reuses a helper process, with the code it has imported, while this is the same.
+        environment["PIPEFAULT_SUITE"] = self._suite
         _to_spark(frame)
+        self._before_run = spark_session.snapshot(self._session)
 
     def to_native(self, frame: pl.DataFrame) -> Any:
-        sendable, schema = _to_spark(frame)
-        return self._session.createDataFrame(sendable.rows(), schema)
+        if self._before_run is not None:  # nothing from one run may reach the next
+            spark_session.restore(self._session, self._before_run)
+        rows, schema = _to_spark(frame)
+        return self._session.createDataFrame(rows, schema)
+
+    def close(self) -> None:
+        """Put back what this engine and the run changed in the process."""
+        if self._session is not None:
+            environment = self._session.sparkContext.environment
+            environment.pop("PIPEFAULT_SUITE", None)
+            if self._path is None:
+                environment.pop("PYTHONPATH", None)
+            else:
+                environment["PYTHONPATH"] = self._path
+        if self._on_close is not None:
+            with suppress(Exception):  # Spark may be stopped or gone, with nothing to put back
+                spark_session.restore(*self._on_close)
+        if self._python is None:
+            os.environ.pop("PYSPARK_PYTHON", None)
+        self._unsilence()
+
+    def is_breakdown(self, error: BaseException) -> bool:
+        if not type(error).__module__.startswith(("pyspark.", "py4j.")):
+            return False
+        from pyspark.errors import PythonException
+
+        return _breaks_down(str(error), isinstance(error, PythonException))
 
     def to_polars(self, result: Any) -> pl.DataFrame:
         from pyspark.sql import DataFrame
@@ -113,23 +152,33 @@ class SparkEngine:
         fields = result.schema.fields
         _refuse_repeats([field.name for field in fields])
         dtypes = [_from_spark(field.dataType, field.name) for field in fields]
-        rows = _in_utc(result).collect()
+        try:
+            rows = _in_utc(result).collect()
+        except (ValueError, OverflowError) as error:  # from a UDF it is a PythonException
+            times = [f"'{field.name}'" for field in fields if _holds_times(field.dataType)]
+            if not times:
+                raise
+            raise BadReturnError(
+                "the transformation returned a date or timestamp outside the years 1 to 9999, "
+                f"which Python cannot hold, in column {' or '.join(times)}"
+            ) from error
+        # A dictionary, because a list would rename a column named "".
         return pl.DataFrame(
-            [
-                pl.Series(field.name, [_plain(row[i], field.dataType) for row in rows], dtype)
+            {
+                field.name: pl.Series(
+                    field.name, [_plain(row[i], field.dataType) for row in rows], dtype
+                )
                 for i, (field, dtype) in enumerate(zip(fields, dtypes, strict=True))
-            ]
+            }
         )
 
-    def _connect(self) -> None:
+    def _connect(self) -> Any:
         try:
-            from pyspark import SparkContext
-            from pyspark.sql import SparkSession
-
-            running = SparkContext._active_spark_context is not None
-            # With no options, getOrCreate changes nothing and also works from another thread.
-            self._session = SparkSession.builder.getOrCreate() if running else _start()
-            java = self._session.sparkContext._jvm.java.lang.System
+            session = spark_session.running()
+            if session is None:
+                session = spark_session.start()
+                self._on_close = (session, spark_session.snapshot(session))
+            java = session.sparkContext._jvm.java.lang.System
             self._versions["java"] = str(java.getProperty("java.version"))
         except Exception as error:
             raise ConfigError(
@@ -137,46 +186,47 @@ class SparkEngine:
                 "JAVA_HOME to its folder if Spark does not find it",
                 "pipeline.engine",
             ) from error
+        return session
 
 
-def _start() -> Any:
-    """A small private session that listens only on this computer and logs nothing."""
-    from pyspark.sql import SparkSession
-
-    warehouse = tempfile.mkdtemp(prefix="pipefault-spark-")
-    atexit.register(shutil.rmtree, warehouse, ignore_errors=True)
-    builder = SparkSession.builder.config("spark.sql.warehouse.dir", warehouse)
-    for key, value in _SETTINGS.items():
-        builder = builder.config(key, value)
-    # Without it, Spark's startup warnings name the computer and its network address.
-    own_address = "SPARK_LOCAL_IP" not in os.environ
-    if own_address:
-        os.environ["SPARK_LOCAL_IP"] = "127.0.0.1"
-    try:
-        session = builder.getOrCreate()
-    finally:
-        if own_address:
-            del os.environ["SPARK_LOCAL_IP"]
-    session.sparkContext.setLogLevel("OFF")  # Spark's log quotes data
-    return session
+def _breaks_down(text: str, python_worker: bool) -> bool:
+    if any(sign in text for sign in _BREAKDOWNS):
+        return True
+    _, found, trace = text.rpartition("Traceback (most recent call last):")
+    if not (python_worker and found):
+        return False
+    # The frames are indented; the exception is the first line after them that is not.
+    last = next((line for line in trace.splitlines()[1:] if line and not line[0].isspace()), "")
+    return last.partition(":")[0] in _WORKER_BREAKDOWNS
 
 
-def _to_spark(frame: pl.DataFrame) -> tuple[pl.DataFrame, Any]:
-    """The frame as Spark can take it, and its schema. Refuses what would not arrive exactly."""
+def _to_spark(frame: pl.DataFrame) -> tuple[list[tuple[Any, ...]], Any]:
+    """The frame's rows as Spark takes them, and its schema.
+
+    Refuses what would not arrive exactly.
+    """
     from pyspark.sql import types
 
     columns, fields = [], []
     for series in frame:
-        sendable = series.cast(_sendable(series.dtype))
+        try:
+            sendable = series.cast(_sendable(series.dtype))
+            values = sendable.to_list()
+        except (pl.exceptions.InvalidOperationError, ValueError, OverflowError) as error:
+            raise ConfigError(
+                f"column '{series.name}' has a date or timestamp outside the years 1 to 9999, "
+                "which pipefault cannot send to Spark",
+                "pipeline.input",
+            ) from error
         if sendable.dtype != series.dtype and not sendable.cast(series.dtype).equals(series):
             raise ConfigError(
                 f"column '{series.name}' has times finer than a microsecond, "
                 "which Spark cannot hold",
                 "pipeline.input",
             )
-        columns.append(sendable)
         fields.append(types.StructField(series.name, _spark_type(sendable.dtype, series.name)))
-    return pl.DataFrame(columns), types.StructType(fields)
+        columns.append(values)
+    return list(zip(*columns, strict=True)), types.StructType(fields)
 
 
 def _sendable(dtype: Any) -> Any:
@@ -208,7 +258,8 @@ def _spark_type(dtype: Any, column: str) -> Any:
     name = _TYPES.get(dtype.base_type())
     if name is None:
         raise ConfigError(
-            f"column '{column}' holds {dtype_name(dtype)} values, which Spark has no type for",
+            f"column '{column}' holds {dtype_name(dtype)} values, "
+            "which pipefault cannot send to Spark",
             "pipeline.input",
         )
     return getattr(types, name)()
@@ -237,6 +288,16 @@ def _from_spark(spark_type: Any, column: str) -> Any:
             f"column '{column}' has Spark type {spark_type.typeName()}, which pipefault cannot read"
         )
     return _BACK[name]
+
+
+def _holds_times(spark_type: Any) -> bool:
+    from pyspark.sql import types
+
+    if isinstance(spark_type, types.ArrayType):
+        return _holds_times(spark_type.elementType)
+    if isinstance(spark_type, types.StructType):
+        return any(_holds_times(field.dataType) for field in spark_type.fields)
+    return isinstance(spark_type, types.DateType | types.TimestampType | types.TimestampNTZType)
 
 
 def _refuse_repeats(names: list[str]) -> None:

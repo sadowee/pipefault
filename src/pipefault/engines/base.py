@@ -20,6 +20,12 @@ class Engine(Protocol):
     def problem(self) -> str | None:
         """Why the engine can run nothing more, or None. Never raises."""
 
+    def close(self) -> None:
+        """Put back everything the engine changed in the user's process."""
+
+    def is_breakdown(self, error: BaseException) -> bool:
+        """Whether ``error`` is of a kind that can never be a deliberate rejection."""
+
     def check_input(self, frame: pl.DataFrame) -> None:
         """Get ready, or raise ``ConfigError`` if ``frame`` cannot be given to the user's code."""
 

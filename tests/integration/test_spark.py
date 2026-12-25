@@ -54,6 +54,8 @@ SPARK_REVENUE = """
         F.sum("amount").alias("revenue"), F.count("*").alias("orders")
     )
 """
+# What F.raise_error raises on Spark 4 and on 3.5.
+RAISE_ERROR = ("SparkRuntimeException", "Py4JJavaError")
 REJECT = "  - {type: duplicate_rows, fraction: 0.05, expect: rejection}"
 # The fault adds five rows to the 100 that conftest's ORDERS has.
 ON_FAULT = "if df.count() > 100:\n    {}\nreturn df"
@@ -138,7 +140,7 @@ def test_an_error_while_collecting_fails_the_scenario(make_project: MakeProject)
     failure = only(report).pipeline_failure
     assert (report.status, report.exit_code) == (SuiteStatus.FAILED, 1)
     assert failure is not None
-    assert failure.exception_type == "SparkRuntimeException"
+    assert failure.exception_type in RAISE_ERROR
     assert failure.location == f"{project.module}.py:3"  # Spark raised while we collected
 
 
@@ -171,7 +173,10 @@ assert (stopped.status, stopped.reason) == (
     "the Spark session was stopped while the transformation ran; remove the call that stops it",
 ), stopped
 assert after.status == "error", after
-assert after.reason.startswith("the input could not be given to spark"), after
+assert after.reason == (
+    "the input could not be given to spark (the Spark session was stopped while the "
+    "transformation ran; remove the call that stops it)"
+), after
 assert report.exit_code == 4
 """
 
@@ -215,7 +220,7 @@ def test_a_column_spark_cannot_hold_after_a_fault_is_our_error(make_project: Mak
     assert cast.status == Status.ERROR
     assert cast.reason == (
         "the input could not be given to spark "
-        "(column 'order_id' holds Time values, which Spark has no type for)"
+        "(column 'order_id' holds Time values, which pipefault cannot send to Spark)"
     )
     assert shuffled.status == Status.PASSED
     assert report.exit_code == 4
@@ -262,3 +267,211 @@ def test_check_suite_and_the_command_agree(
             check_suite(project.config)
     else:
         assert check_suite(project.config).status == SuiteStatus.PASSED
+
+
+def udf_project(make_project: MakeProject, udf: str, **options: Any) -> Project:
+    """A pipeline whose UDF, on faulted input only, runs ``udf``."""
+    module = "def boom(value):\n" + textwrap.indent(textwrap.dedent(udf).strip(), "    ") + "\n"
+    body = ON_FAULT.format("return df.select(F.udf(boom, 'int')('order_id'))")
+    return spark_project(make_project, body, module, **options)
+
+
+@pytest.mark.parametrize(
+    "udf",
+    [
+        "import not_installed_anywhere",
+        "raise MemoryError",
+        "return boom(value)",
+        "import os\nos.kill(os.getpid(), 9)",
+    ],
+    ids=["missing-import", "memory", "recursion", "killed-worker"],
+)
+def test_a_broken_worker_is_never_a_rejection(make_project: MakeProject, udf: str) -> None:
+    report = run(udf_project(make_project, udf, scenarios=REJECT))
+
+    assert only(report).status == Status.FAILED, only(report)
+    assert "a deliberate error was expected" in only(report).reason
+
+
+@pytest.mark.parametrize(
+    "udf",
+    [
+        "try:\n    import not_installed_anywhere\nexcept ImportError:\n    raise ValueError('no')",
+        "raise OverflowError('year 10000 is out of range')",
+    ],
+    ids=["import-error-to-value-error", "overflow"],
+)
+def test_a_udfs_own_error_still_counts_as_a_rejection(make_project: MakeProject, udf: str) -> None:
+    report = run(udf_project(make_project, udf, scenarios=REJECT))
+
+    assert only(report).status == Status.PASSED, only(report)
+
+
+def test_output_python_cannot_hold_is_never_a_rejection(make_project: MakeProject) -> None:
+    body = ON_FAULT.format("return df.select(F.date_add(F.lit('9999-12-31'), 1).alias('born'))")
+
+    report = run(spark_project(make_project, body, scenarios=REJECT))
+
+    assert only(report).status == Status.FAILED, only(report)
+    failure = only(report).pipeline_failure
+    assert failure is not None
+    assert failure.exception_type == "BadReturnError"
+
+
+TWICE = "  - {type: duplicate_rows, fraction: 0.05}\n  - {type: shuffle_rows}"
+
+
+def test_a_view_made_by_the_function_is_gone_before_the_next_run(
+    make_project: MakeProject,
+) -> None:
+    body = "df.createTempView('mine')\nreturn df"
+
+    report = run(spark_project(make_project, body, scenarios=TWICE))
+
+    assert [s.status for s in report.scenarios] == [Status.PASSED] * 2, report
+
+
+def test_a_setting_changed_by_the_function_does_not_reach_the_next_run(
+    make_project: MakeProject,
+) -> None:
+    body = """
+    conf = df.sparkSession.conf
+    assert conf.get("spark.sql.shuffle.partitions") != "9"
+    assert conf.get("spark.pipefault.added", "no") == "no"
+    conf.set("spark.sql.shuffle.partitions", "9")
+    conf.set("spark.pipefault.added", "yes")
+    return df
+    """
+
+    report = run(spark_project(make_project, body, scenarios=TWICE))
+
+    assert report.status == SuiteStatus.PASSED, report
+
+
+def test_a_function_that_asks_for_a_session_of_its_own_works(make_project: MakeProject) -> None:
+    """The usual first line of a notebook. Spark sets such names, then refuses to unset them."""
+    body = """
+        from pyspark.sql import SparkSession
+        builder = SparkSession.builder.appName("orders").config("spark.executor.memory", "2g")
+        return builder.config("spark.sql.shuffle.partitions", "4").getOrCreate().createDataFrame(
+            df.collect(), df.schema
+        )
+    """
+
+    report = run(spark_project(make_project, body))
+
+    assert report.status == SuiteStatus.PASSED, report
+
+
+def test_the_next_suite_starts_as_the_first_did(make_project: MakeProject) -> None:
+    looks = spark_project(
+        make_project,
+        "assert not df.sparkSession.catalog.listTables()\nreturn df",
+    )
+    # Both projects are in one folder, so keep this config before the next one replaces it.
+    looks_config = looks.config.rename(looks.root / "looks.yaml")
+    changes = spark_project(
+        make_project,
+        "assert df.sparkSession.table('from_import').count() == 1\n"
+        "assert df.sparkSession.conf.get('spark.sql.ansi.enabled') == 'false'\n"
+        "return df",
+        module="""
+        from pyspark.sql import SparkSession
+
+        spark = SparkSession.builder.getOrCreate()
+        spark.conf.set("spark.sql.ansi.enabled", "false")
+        spark.range(1).createOrReplaceTempView("from_import")
+        """,
+        scenarios=TWICE,
+    )
+    in_new_process(
+        changes,
+        f"""
+from pyspark.sql import SparkSession
+import polars as pl
+from pipefault.engines.spark import SparkEngine
+
+first = SparkEngine()
+first.check_input(pl.DataFrame({{"a": [1]}}))  # a session is running before either suite
+session = SparkSession.builder.getOrCreate()
+ansi = session.conf.get("spark.sql.ansi.enabled")
+session.conf.set("spark.sql.shuffle.partitions", "5")
+session.range(1).createTempView("theirs")
+
+report = run()
+assert report.status == "passed", report
+assert session.conf.get("spark.sql.ansi.enabled") == ansi
+assert session.conf.get("spark.sql.shuffle.partitions") == "5"
+assert [t.name for t in session.catalog.listTables()] == ["theirs"]
+session.catalog.dropTempView("theirs")
+
+report = run_suite(load_config(Path({str(looks_config)!r})))
+assert report.status == "passed", report
+""",
+    )
+
+
+def test_each_suite_runs_the_code_as_it_is_now(make_project: MakeProject, tmp_path: Path) -> None:
+    (tmp_path / "rates.py").write_text("def times(x):\n    return x\n")
+    project = spark_project(
+        make_project,
+        "return df.withColumn('amount', F.udf(apply, 'double')('amount'))",
+        module="import rates\n\ndef apply(x):\n    return rates.times(x)\n",
+        scenarios="  - {type: shuffle_rows}",
+        assertions="\n  - {type: row_count, min: 1}\n  - {type: unique, columns: [amount]}\n",
+    )
+
+    in_new_process(
+        project,
+        f"""
+assert run().status == "passed"
+assert run().status == "passed"  # the first suite in a process gets its own workers anyway
+Path({str(tmp_path / "rates.py")!r}).write_text("def times(x):\\n    return 0.0\\n")
+assert run().status == "baseline_invalid"
+""",
+    )
+
+
+def test_two_projects_with_same_named_helpers_in_one_process(
+    make_project: MakeProject, tmp_path: Path
+) -> None:
+    configs = []
+    for name, amount in (("one", 1), ("two", 2)):
+        root = tmp_path / name
+        root.mkdir()
+        (root / "rates.py").write_text(f"def amount(x):\n    return {amount}.0\n")
+        (root / "job.py").write_text(
+            "from pyspark.sql import functions as F\nimport rates\n\n"
+            "def apply(x):\n    return rates.amount(x)\n\n"
+            "def transform(df):\n"
+            "    out = df.withColumn('amount', F.udf(apply, 'double')('amount'))\n"
+            f"    assert out.first()['amount'] == {amount}\n"
+            "    return out\n"
+        )
+        make_orders(20).write_parquet(root / "orders.parquet")
+        (root / "pipefault.yaml").write_text(
+            "version: 1\npipeline:\n  callable: job:transform\n  engine: spark\n"
+            "  input: orders.parquet\nscenarios:\n  - {type: shuffle_rows}\n"
+            "assertions:\n  - {type: row_count, min: 1}\n"
+        )
+        configs.append(str(root / "pipefault.yaml"))
+
+    in_new_process(
+        make_project(),
+        f"""
+for config in {configs!r}:
+    report = run_suite(load_config(Path(config)))
+    assert report.baseline.status != "failed", report
+""",
+    )
+
+
+def test_a_project_file_named_like_a_standard_module_does_not_break_the_worker(
+    make_project: MakeProject, tmp_path: Path
+) -> None:
+    (tmp_path / "random.py").write_text("raise RuntimeError('not the standard one')\n")
+    project = spark_project(
+        make_project, "return df.withColumn('x', F.udf(lambda i: i, 'int')('order_id'))"
+    )
+
+    in_new_process(project, "report = run()\nassert report.status == 'passed', report\n")

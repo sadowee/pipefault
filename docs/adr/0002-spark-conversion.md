@@ -23,12 +23,15 @@ Starting Spark took 3.3 s. Every column type we support came back equal, but onl
 - Convert the values that differ: unsigned 64-bit integers to decimals on the way in, and Spark's `Row` objects to dictionaries on the way out.
 - Before collecting, have Spark cast timestamps to ones without a zone, in UTC. `collect()` alone returns them in the computer's own time zone, and Python cannot convert the first and last days it supports.
 - On a session we start, turn off Arrow for Python functions. Spark 4.3 turns it on, which needs PyArrow and warns without it.
-- Give Spark's helper processes the same Python and the same import path as pipefault, through `PYSPARK_PYTHON` and the context's `environment`. The two other settings we tried let a second suite silently run the first suite's code.
+- Give Spark's helper processes the same Python and the same import path as pipefault, through `PYSPARK_PYTHON` and the context's `environment`. The two other settings we tried let a second suite silently run the first suite's code. The standard library goes first in that path, or a `random.py` in the project breaks Spark. A value unique to each suite makes Spark start new helper processes, because old ones keep the code they imported.
+- Before each run, remove the temporary views and undo the SQL settings that the last run left. Otherwise one scenario can change the result of the next.
+- Silence the loggers through which PySpark 4 prints errors, as their text holds data.
 
 ## Consequences
 
 - No temporary files, no extra packages, and no need for the Hadoop programs that Spark uses to write files on Windows.
 - Every value passes through Python, so this is slower than Arrow on large data. Test data must fit in memory anyway.
+- If the user's module starts the first Spark session in a process, its settings stay for later suites there. pipefault has no earlier state to go back to.
 - If Java dies, Spark cannot start again in that process. Everything after that is an error, not a finding.
 
 ## Alternatives considered

@@ -13,6 +13,7 @@ import secrets
 import time
 import traceback
 from collections.abc import Callable, Iterable
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -69,9 +70,9 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
         drift = DriftChecks(config.drift, reference, frame)
         drift.check_fit()
 
-    with import_path(base_dir):
-        # Before the user's module, or a missing PySpark would look like their failed import.
-        engine = get_engine(config.pipeline.engine)
+    # The engine comes before the user's module, or a missing PySpark would look like their
+    # failed import.
+    with import_path(base_dir), closing(get_engine(config.pipeline.engine)) as engine:
         transform = load_callable(config.pipeline.callable, base_dir)
         _check_scenarios_fit(config, frame)
         engine.check_input(frame)  # after their module, to find a session that it started
@@ -141,8 +142,10 @@ class _Pipeline:
         except KeyboardInterrupt:
             raise
         except BaseException as error:
-            # A ConfigError's text names the column. Any other text could quote data.
-            why = error.message if isinstance(error, ConfigError) else type(error).__name__
+            # The engine's own reason and a ConfigError's text, which names the column, are
+            # safe to show. Any other text could quote data.
+            named = error.message if isinstance(error, ConfigError) else type(error).__name__
+            why = self.engine.problem() or named
             raise EngineError(
                 f"the input could not be given to {self.engine.name} ({why})"
             ) from error
@@ -284,7 +287,11 @@ def _run_scenario(
         return ScenarioResult(**facts, status=Status.ERROR, reason=str(error))
     if isinstance(output, BaseException):
         failure = pipeline.describe(output)
-        rejected = scenario.expect == "rejection" and _is_rejection(output, scenario.error)
+        rejected = (
+            scenario.expect == "rejection"
+            and not pipeline.engine.is_breakdown(output)
+            and _is_rejection(output, scenario.error)
+        )
         if rejected:
             reason = f"rejected the faulted input with {failure.exception_type}, as expected"
         elif scenario.expect == "rejection":

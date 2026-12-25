@@ -1,5 +1,6 @@
 """Data crosses to Spark and back exactly, or is refused with the column's name (ADR 0002)."""
 
+import logging
 import math
 import os
 import subprocess
@@ -14,7 +15,7 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from pipefault.engines.spark import SparkEngine
+from pipefault.engines.spark import SparkEngine, _breaks_down
 from pipefault.errors import BadReturnError, ConfigError
 
 spark = pytest.mark.spark
@@ -161,7 +162,9 @@ def test_types_spark_has_none_for_are_refused(spark_engine: SparkEngine, dtype: 
     value = time(1) if dtype == pl.Time else timedelta(1)
     for frame in (column([value], dtype), column([[value]], pl.List(dtype))):
         for refuse in (spark_engine.check_input, spark_engine.to_native):
-            with pytest.raises(ConfigError, match=r"column 'c'.*Spark") as caught:
+            with pytest.raises(
+                ConfigError, match=r"column 'c'.*pipefault cannot send to Spark"
+            ) as caught:
                 refuse(frame)
 
             assert caught.value.path == "pipeline.input"
@@ -347,3 +350,190 @@ def test_problem_tells_a_stopped_or_dead_spark_from_a_working_one(
 
 def test_nothing_else_imports_pyspark() -> None:
     in_new_process("import sys; import pipefault.cli; assert 'pyspark' not in sys.modules")
+
+
+LOGGERS = ("SQLQueryContextLogger", "DataFrameQueryContextLogger")
+
+
+@spark
+@pytest.mark.usefixtures("spark_engine")
+def test_pysparks_own_loggers_are_silent_until_closed() -> None:
+    pytest.importorskip("pyspark.logger")
+    before = [logging.getLogger(name).level for name in LOGGERS]
+    for name in LOGGERS:
+        logging.getLogger(name).setLevel(logging.INFO)
+    try:
+        engine = SparkEngine()
+        assert all(logging.getLogger(name).level > logging.CRITICAL for name in LOGGERS)
+        engine.close()
+        assert [logging.getLogger(name).level for name in LOGGERS] == [logging.INFO] * 2
+    finally:
+        for name, level in zip(LOGGERS, before, strict=True):
+            logging.getLogger(name).setLevel(level)
+
+
+@spark
+@pytest.mark.usefixtures("spark_engine")
+def test_an_engine_works_where_pyspark_has_no_logger_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "pyspark.logger", None)  # as on 3.5
+
+    SparkEngine().close()
+
+
+@spark
+@pytest.mark.usefixtures("spark_engine")
+def test_no_data_on_either_stream_from_an_error_spark_logs() -> None:
+    printed = in_new_process(
+        """
+        import polars as pl
+        from pyspark.sql import functions as F
+        from pipefault.engines.spark import SparkEngine
+
+        frame = pl.DataFrame({"who": ["SECRET-7"]})
+        engine = SparkEngine()
+        engine.check_input(frame)
+        native = engine.to_native(frame)
+        native.sparkSession.conf.set("spark.sql.ansi.enabled", "true")  # off by default on 3.5
+        for bad in (
+            lambda: native.select(F.col("who").cast("int")),
+            lambda: native.sparkSession.sql("SELECT CAST('SECRET-7' AS INT)"),
+        ):
+            try:
+                engine.to_polars(bad())
+            except Exception:
+                print("raised")
+        engine.close()
+        """
+    )
+
+    assert printed.count("raised") == 2
+    assert "SECRET-7" not in printed
+
+
+@pytest.mark.parametrize(
+    ("text", "python_worker", "breakdown"),
+    [
+        ("Traceback (most recent call last):\n  File \"w.py\", line 1\n"
+         "    import nope\nModuleNotFoundError: No module named 'nope'\n", True, True),
+        ("Traceback (most recent call last):\n  File \"w.py\"\nMemoryError\n", True, True),
+        ("Traceback (most recent call last):\n  File \"w.py\"\n"
+         "ImportError: cannot import name 'x'", True, True),
+        ("Traceback (most recent call last):\n  File \"w.py\"\n"
+         "RecursionError: maximum recursion depth exceeded\n\nJVM stacktrace:\n"
+         "org.apache.spark.api.python.PythonException: Traceback (most recent call last):\n"
+         "  File \"w.py\"\nRecursionError: maximum recursion depth exceeded\n\n"
+         "\tat org.apache.spark.X", True, True),
+        ("Traceback (most recent call last):\n  File \"w.py\"\nImportError: no\n\n"
+         "During handling of the above exception, another exception occurred:\n\n"
+         "Traceback (most recent call last):\n  File \"w.py\"\n"
+         "ValueError: ImportError is not allowed here\n", True, False),
+        ("Traceback (most recent call last):\n  File \"w.py\"\nValueError: MemoryError", True,
+         False),
+        ("Traceback (most recent call last):\n  File \"w.py\"\nMemoryError", False, False),
+        ("no traceback here", True, False),
+        ("Python worker exited unexpectedly (crashed)", False, True),
+        ("java.lang.OutOfMemoryError: Java heap space", False, True),
+        ("java.lang.StackOverflowError", False, True),
+        ("[USER_RAISED_EXCEPTION] duplicates", False, False),
+    ],
+)  # fmt: skip
+def test_which_error_texts_are_breakdowns(text: str, python_worker: bool, breakdown: bool) -> None:
+    assert _breaks_down(text, python_worker) is breakdown
+
+
+def test_an_error_that_is_not_sparks_is_not_a_breakdown() -> None:
+    pytest.importorskip("pyspark")
+    engine = SparkEngine()
+    try:
+        assert engine.is_breakdown(ValueError("java.lang.OutOfMemoryError")) is False
+    finally:
+        engine.close()
+
+
+@spark
+@pytest.mark.parametrize(
+    "make",
+    [
+        "select date_add(date'9999-12-31', 1) as born",
+        "select timestamp_micros(253402300800000000) as born",
+        "select array(struct(date_add(date'9999-12-31', 1) as d)) as born",
+    ],
+    ids=["date", "timestamp", "nested"],
+)
+def test_output_python_cannot_hold_is_a_bad_return(spark_engine: SparkEngine, make: str) -> None:
+    session = spark_engine.to_native(pl.DataFrame({"a": [1]})).sparkSession
+
+    with pytest.raises(BadReturnError, match=r"date or timestamp.*'born'"):
+        spark_engine.to_polars(session.sql(f"{make}, 1 as other"))
+
+
+@spark
+def test_a_column_with_an_empty_name_keeps_it(spark_engine: SparkEngine) -> None:
+    frame = pl.DataFrame({"": pl.Series("", [1]), "b": [2]})
+
+    assert_frame_equal(round_trip(spark_engine, frame), frame)
+
+
+@spark
+@pytest.mark.parametrize(
+    ("dtype", "value"),
+    [
+        (pl.Datetime("ms"), 2**62),
+        (pl.Date, 2932897),
+        (pl.Datetime("us"), 253402300800_000000),
+        (pl.Datetime("us", "UTC"), 253402300800_000000),
+    ],
+    ids=["ms-too-large", "year-10000", "timestamp-10000", "zoned-10000"],
+)
+def test_values_spark_cannot_be_sent_are_refused_by_name(
+    spark_engine: SparkEngine, dtype: Any, value: int
+) -> None:
+    frame = pl.DataFrame({"ok": [1], "born": pl.Series([value]).cast(dtype)})
+
+    for refuse in (spark_engine.check_input, spark_engine.to_native):
+        with pytest.raises(ConfigError, match=r"column 'born'") as caught:
+            refuse(frame)
+
+        assert caught.value.path == "pipeline.input"
+
+
+@spark
+@pytest.mark.usefixtures("spark_engine")
+def test_close_puts_the_process_back_and_our_session_runs_in_utc() -> None:
+    in_new_process(
+        """
+        import os
+        import polars as pl
+        from pipefault.engines.spark import SparkEngine
+
+        frame = pl.DataFrame({"a": [1]})
+        os.environ.pop("PYSPARK_PYTHON", None)  # this test run's own engine set it
+        engine = SparkEngine()
+        engine.check_input(frame)
+        session = engine.to_native(frame).sparkSession
+        environment = session.sparkContext.environment
+        assert "SPARK_LOCAL_IP" not in os.environ
+        assert session.conf.get("spark.sql.session.timeZone") == "UTC"
+        first = environment["PIPEFAULT_SUITE"]
+        engine.close()
+        assert "PIPEFAULT_SUITE" not in environment
+        assert "PYTHONPATH" not in environment, environment
+        assert "PYSPARK_PYTHON" not in os.environ
+
+        os.environ["PYSPARK_PYTHON"] = "mine"
+        environment["PYTHONPATH"] = "theirs"
+        engine = SparkEngine()
+        engine.check_input(frame)
+        assert environment["PIPEFAULT_SUITE"] != first
+        second = environment["PIPEFAULT_SUITE"]
+        other = SparkEngine()  # the first one is not closed yet
+        other.check_input(frame)
+        assert environment["PIPEFAULT_SUITE"] != second
+        other.close()
+        engine.close()
+        assert environment["PYTHONPATH"] == "theirs"
+        assert os.environ["PYSPARK_PYTHON"] == "mine"
+        """,
+    )
