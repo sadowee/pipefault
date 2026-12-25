@@ -39,6 +39,7 @@ SCENARIOS: list[Scenario] = [
     ShuffleRows(),
     NumericShift(column="reading", shift_std=1),
     NumericShift(id="scale_whole_numbers", column="count", scale=2),
+    NumericShift(id="multiply", column="reading", multiply_by=1000),
     CategoryShift(column="group", to="z", fraction=0.3),
     Outliers(column="reading", fraction=0.3),
     Outliers(id="outliers_whole_numbers", column="count", fraction=0.3),

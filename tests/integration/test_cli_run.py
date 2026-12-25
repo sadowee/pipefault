@@ -65,6 +65,37 @@ def test_a_missing_config_exits_2(tmp_path: Path) -> None:
     assert "does not exist" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("scenario", "config"),
+    [
+        ("{type: null_spike, columns: [nope], fraction: 0.1}", None),
+        ("{type: shuffle_rows}", "nope.yaml"),
+        ("[", None),
+    ],
+    ids=["column", "missing_config", "bad_yaml"],
+)
+def test_a_complete_message_does_not_offer_more(
+    make_project: MakeProject, scenario: str, config: str | None
+) -> None:
+    project = make_project(scenarios=f"  - {scenario}")
+    path = project.root / config if config else project.config
+
+    result = invoke("run", "--config", str(path))
+
+    assert result.exit_code == 2
+    assert "--include-error-messages" not in result.stderr
+
+
+def test_the_original_error_is_still_offered(make_project: MakeProject) -> None:
+    project = make_project(scenarios="  - {type: cast_column, column: order_id, to: Categorical}")
+
+    quiet, verbose = run(project), run(project, "--include-error-messages")
+
+    assert quiet.exit_code == verbose.exit_code == 2
+    assert "--include-error-messages" in quiet.stderr
+    assert "Caused by" in verbose.stderr
+
+
 def test_an_invalid_baseline_exits_3(make_project: MakeProject) -> None:
     result = run(make_project("raise ValueError('SECRET-7')"))
 

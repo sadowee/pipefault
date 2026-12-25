@@ -47,7 +47,7 @@ A fault that cannot be injected, or that would change nothing, is a configuratio
 `numeric_shift` and `outliers` work on number columns (integers, floats and decimals) and keep the column's type.
 
 - Only finite values are used to compute the mean, spread and median, and only finite values change. Nulls, NaN and infinity stay as they are.
-- Whole-number and decimal columns are rounded. The arithmetic uses 64-bit floats, so whole numbers above 2^53 that change are approximate. Values that do not change stay exact.
+- Whole-number and decimal columns are rounded. The arithmetic uses 64-bit floats, so whole numbers above 2^53 and decimals with more than about 15 digits are approximate once changed. Values that do not change stay exact.
 - A new value that does not fit the type, such as a negative number in `UInt8`, is a configuration error. Values are never clipped.
 
 ## `duplicate_rows`
@@ -212,17 +212,24 @@ Numbers that drift, for example after a unit or price change.
 | `column` | required | A number column |
 | `shift_std` | 0 | Any finite number, in standard deviations of the column. May be negative |
 | `scale` | 1 | 0 or more, finite. Spread around the mean |
+| `multiply_by` | none | Any finite number except 1. Cannot be combined with the other two |
 
-At least one of `shift_std` and `scale` must differ from its default.
+Set `multiply_by`, or change `shift_std`, `scale` or both. For a change of unit, use `multiply_by`: `scale: 1000` spreads values around their mean, which makes many of them negative.
 
-- **Changes:** each finite value `x` becomes `x + (x - mean) * (scale - 1) + shift_std * std`, where `std` is the sample standard deviation. `scale: 0` sets every value to the mean.
+- **Changes:** each finite value `x` becomes `x + (x - mean) * (scale - 1) + shift_std * std`, where `std` is the sample standard deviation. `scale: 0` sets every value to the mean. With `multiply_by`, each finite value is multiplied by it instead.
 - **Does not change:** nulls, NaN, infinity, other columns or the number of rows. See [numeric faults](#numeric-faults) for types.
-- **Configuration error:** the column is missing or not numbers, has fewer than two finite values, or they are all the same. Also a result that does not fit the type, or a change so small that rounding undoes it for every value.
+- **Configuration error:** the column is missing or not numbers. Without `multiply_by`, also a column with fewer than two finite values, or where they are all the same. Also a result that does not fit the type, or settings that change no value, such as a change so small that rounding undoes it.
 
 ```yaml
 - type: numeric_shift
   column: amount
   shift_std: 2.0
+
+# Kilowatt-hours that arrive as watt-hours
+- type: numeric_shift
+  id: wrong-unit
+  column: amount
+  multiply_by: 1000
 ```
 
 ## `category_shift`

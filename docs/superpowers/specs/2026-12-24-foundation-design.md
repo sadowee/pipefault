@@ -139,7 +139,7 @@ A scenario with `expect: rejection` needs no assertions, because the exception i
 | `cast_column` | `column`, `to` | Converts the type. Values that cannot convert are a configuration error unless `invalid: null` is set |
 | `late_events` | `column`, `delay`, `fraction` | Moves sampled event times back by `delay` |
 | `shuffle_rows` | none | Changes row order only |
-| `numeric_shift` | `column`, `shift_std` [0], `scale` [1] | Shifts and scales around the clean mean. At least one must differ from its default |
+| `numeric_shift` | `column`, `shift_std` [0], `scale` [1], `multiply_by` | Shifts and scales around the clean mean, or multiplies, as a change of unit does |
 | `category_shift` | `column`, `to`, `fraction` | Replaces sampled values with `to`, which may be a new category |
 | `outliers` | `column`, `fraction`, `magnitude` [10], `direction` [`both`] | Sets sampled values to the median plus or minus `magnitude` robust standard deviations |
 | `empty_batch` | none | Keeps the columns, removes every row |
@@ -217,6 +217,7 @@ When several exit codes apply, the first match in this order wins:
 - Missing keys, extra keys, duplicate keys, a changed set of columns or a changed type all fail.
 - Floats match within either tolerance. Everything else must be equal. Null equals null and NaN equals NaN, but null does not equal NaN.
 - The clean input runs twice when this assertion is present. If the two outputs differ, or the clean output has duplicate keys, the baseline is invalid. Otherwise a random transform would be blamed on the fault.
+- A scenario that passes, warns or is skipped without this check still gets the comparison, added to its reason as information. It never changes a status. Otherwise a pass can hide wrong output.
 - The report gives counts and column names, never values.
 
 ## 5. Rules that hold everywhere

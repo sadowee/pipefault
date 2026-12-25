@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.assertions.builtins import (
@@ -75,11 +75,18 @@ class RunConfig(_Section):
     output_dir: Path = Path(".pipefault/runs")
 
 
+def _at_least_one(scenarios: tuple[AnyScenario, ...]) -> tuple[AnyScenario, ...]:
+    # Not min_length: Pydantic counts valid entries, so one bad scenario would be two errors.
+    if not scenarios:
+        raise ValueError("needs at least one scenario")
+    return scenarios
+
+
 class Config(_Section):
     version: Literal[1]
     pipeline: PipelineConfig
     run: RunConfig = RunConfig()
-    scenarios: tuple[AnyScenario, ...] = Field(min_length=1)
+    scenarios: Annotated[tuple[AnyScenario, ...], AfterValidator(_at_least_one)]
     assertions: tuple[AnyAssertion, ...] = ()
 
 
@@ -93,10 +100,10 @@ class LoadedConfig:
 def load_config(path: Path) -> LoadedConfig:
     try:
         data = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
-    except FileNotFoundError as error:
-        raise ConfigError(f"{path} does not exist") from error
+    except FileNotFoundError:
+        raise ConfigError(f"{path} does not exist") from None  # these messages say everything
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
-        raise ConfigError(f"cannot read {path}: {error}") from error
+        raise ConfigError(f"cannot read {path}: {error}") from None
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must contain settings such as 'version' and 'pipeline'")
     try:

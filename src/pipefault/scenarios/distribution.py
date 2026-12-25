@@ -22,17 +22,21 @@ from pipefault.scenarios.numeric import finite_values, to_column_type
 
 
 class NumericShift(Scenario):
-    """Shift a column by some standard deviations, and scale it around its mean."""
+    """Shift a column by some standard deviations and scale it around its mean, or multiply it."""
 
     type: Literal["numeric_shift"] = "numeric_shift"
     column: str
     shift_std: Annotated[float, Field(allow_inf_nan=False, strict=True)] = 0.0
     scale: Annotated[float, Field(ge=0, allow_inf_nan=False, strict=True)] = 1.0
+    multiply_by: Annotated[float, Field(allow_inf_nan=False, strict=True)] | None = None
 
     @model_validator(mode="after")
     def _changes_something(self) -> NumericShift:
-        if self.shift_std == 0 and self.scale == 1:
-            raise ValueError("set 'shift_std' or 'scale' to change the column")
+        drifts = self.shift_std != 0 or self.scale != 1
+        if drifts and self.multiply_by is not None:
+            raise ValueError("use 'multiply_by' on its own, without 'shift_std' or 'scale'")
+        if not drifts and self.multiply_by in (None, 1):
+            raise ValueError("set 'shift_std', 'scale' or 'multiply_by' to change the column")
         return self
 
     def check_input(self, frame: pl.DataFrame) -> None:
@@ -41,19 +45,31 @@ class NumericShift(Scenario):
     def apply(self, frame: pl.DataFrame, rng: np.random.Generator) -> Injection:  # noqa: ARG002
         shifted, changed = self._shifted(frame)
         count = int(changed.sum())
+        change = (
+            f"shift_std {self.shift_std}, scale {self.scale}"
+            if self.multiply_by is None
+            else f"multiplied by {self.multiply_by}"
+        )
         return Injection(
             frame=frame.with_columns(shifted),
             rows_affected=count,
             columns_affected=(self.column,),
-            summary=(
-                f"Changed {count} values in column '{self.column}' "
-                f"(shift_std {self.shift_std}, scale {self.scale})"
-            ),
+            summary=f"Changed {count} values in column '{self.column}' ({change})",
         )
 
     def _shifted(self, frame: pl.DataFrame) -> tuple[pl.Series, pl.Series]:
         """Return the new column, and which of its values differ."""
         values = finite_values(frame, self.column)
+        result = self._drift(values) if self.multiply_by is None else values * self.multiply_by
+        moved = (result != values).fill_null(False)
+        original = frame[self.column]
+        converted = to_column_type(result.set(~moved, None).alias(self.column), original.dtype)
+        changed = moved & (converted != original).fill_null(False)
+        if not changed.any():
+            raise ConfigError(f"no value in column '{self.column}' would change")
+        return original.zip_with(~changed, converted), changed
+
+    def _drift(self, values: pl.Series) -> pl.Series:
         present = values.drop_nulls()
         if present.len() < 2:
             raise ConfigError(f"column '{self.column}' needs at least two finite values")
@@ -65,13 +81,7 @@ class NumericShift(Scenario):
             result = result + (values - present.mean()) * (self.scale - 1)
         if self.shift_std != 0:
             result = result + self.shift_std * present.std()  # type: ignore[operator]
-        moved = (result != values).fill_null(False)
-        original = frame[self.column]
-        converted = to_column_type(result.set(~moved, None).alias(self.column), original.dtype)
-        changed = moved & (converted != original).fill_null(False)
-        if not changed.any():
-            raise ConfigError(f"no value in column '{self.column}' would change")
-        return original.zip_with(~changed, converted), changed
+        return result
 
 
 class CategoryShift(Scenario):

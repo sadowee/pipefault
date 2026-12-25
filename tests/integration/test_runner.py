@@ -7,6 +7,8 @@ import pytest
 from polars.testing import assert_frame_equal
 from tests.conftest import CHECKS, ORDERS, MakeProject, Project
 
+from pipefault.assertions.base import CheckOutcome
+from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import load_config
 from pipefault.errors import ConfigError
 from pipefault.loading import import_path
@@ -69,6 +71,112 @@ def test_checking_nothing_is_not_passing(make_project: MakeProject) -> None:
     assert only(report).assertions[0].status == Status.SKIPPED
     assert only(report).status == Status.SKIPPED
     assert (report.status, report.exit_code) == (SuiteStatus.SKIPPED, 0)
+
+
+COMPARE = "  - {type: matches_baseline, keys: [order_id]}\n"
+LOST_AMOUNTS = """  - {type: shuffle_rows}
+  - {type: null_spike, columns: [amount], fraction: 0.2}"""
+FILL = "return df.with_columns(pl.col('amount').fill_null(-1))"
+CHANGED = "; the output differs from the clean run: values differ in amount (20 rows)"
+
+
+def test_a_pass_says_when_the_output_changed(make_project: MakeProject) -> None:
+    report = run(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=CHECKS + COMPARE))
+
+    shuffled, lost = report.scenarios
+    assert shuffled.reason == "2 checks: 2 passed"
+    assert lost.reason == "1 check: 1 passed" + CHANGED
+    assert lost.status == Status.PASSED
+    assert len(lost.assertions) == 1
+    assert (report.status, report.exit_code) == (SuiteStatus.PASSED, 0)
+
+
+def test_a_pass_with_unchanged_output_says_nothing_more(make_project: MakeProject) -> None:
+    project = make_project(
+        "return df.select('order_id', 'customer_id')",
+        scenarios=LOST_AMOUNTS,
+        assertions=CHECKS + COMPARE,
+    )
+
+    assert run(project).scenarios[1].reason == "1 check: 1 passed"
+
+
+@pytest.mark.parametrize(
+    ("transform", "check", "status", "reason"),
+    [
+        (
+            FILL,
+            "{type: numeric_range, column: amount, min: 0, blocking: false}",
+            Status.WARNING,
+            "1 check: 1 warning" + CHANGED,
+        ),
+        (
+            FILL,
+            "{type: numeric_range, column: amount, min: 0}",
+            Status.FAILED,
+            "1 check: 1 failed",
+        ),
+        (
+            "return df.filter(pl.lit(df['amount'].null_count() == 0))",
+            "{type: not_null, columns: [customer_id]}",
+            Status.SKIPPED,
+            "1 check: 1 skipped; the output differs from the clean run: 100 missing key(s)",
+        ),
+    ],
+    ids=["warning", "failed", "skipped"],
+)
+def test_changed_output_is_mentioned_unless_a_check_failed(
+    make_project: MakeProject, transform: str, check: str, status: Status, reason: str
+) -> None:
+    project = make_project(
+        transform, scenarios=LOST_AMOUNTS, assertions=f"\n  - {check}\n{COMPARE}"
+    )
+
+    lost = run(project).scenarios[1]
+
+    assert (lost.status, lost.reason) == (status, reason)
+
+
+def test_a_tolerance_the_user_chose_is_not_second_guessed(make_project: MakeProject) -> None:
+    compare = """
+  - {type: matches_baseline, keys: [order_id]}
+  - {type: matches_baseline, keys: [order_id], scenarios: [null_spike], absolute_tolerance: 1000}
+"""
+    report = run(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=compare))
+
+    assert report.scenarios[1].reason == "1 check: 1 passed"
+
+
+def test_a_tolerance_meant_for_one_scenario_does_not_hide_changes_in_others(
+    make_project: MakeProject,
+) -> None:
+    compare = """
+  - {type: not_null, columns: [order_id]}
+  - {type: matches_baseline, keys: [order_id], scenarios: [shuffle_rows], absolute_tolerance: 1000}
+  - {type: matches_baseline, keys: [order_id], scenarios: [shuffle_rows]}
+"""
+    report = run(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=compare))
+
+    assert report.scenarios[1].reason == "1 check: 1 passed" + CHANGED
+
+
+def test_a_comparison_that_crashes_is_admitted(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compare = MatchesBaseline.evaluate
+
+    def crash_on_filled_values(
+        self: MatchesBaseline, output: pl.DataFrame, baseline: pl.DataFrame
+    ) -> CheckOutcome:
+        if output["amount"].min() == -1:
+            raise RuntimeError("SECRET-7")
+        return compare(self, output, baseline)
+
+    monkeypatch.setattr(MatchesBaseline, "evaluate", crash_on_filled_values)
+    lost = run(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=CHECKS + COMPARE)).scenarios[1]
+
+    assert lost.status == Status.PASSED
+    assert lost.reason == "1 check: 1 passed; the output could not be compared with the clean run"
 
 
 def test_a_crash_under_a_fault_is_a_failure(make_project: MakeProject) -> None:
