@@ -195,7 +195,16 @@ def test_a_repeated_yaml_key_is_an_error(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["", "- a\n- b\n", "just text", "a: [1, 2", "a: !!python/object:x"]
+    "text",
+    [
+        "",
+        "- a\n- b\n",
+        "just text",
+        "a: [1, 2",
+        "a: !!python/object:x",
+        "a: 2024-13-45",
+        pytest.param("[" * 3000, id="deep"),
+    ],
 )
 def test_unreadable_files_are_config_errors(tmp_path: Path, text: str) -> None:
     with pytest.raises(ConfigError):

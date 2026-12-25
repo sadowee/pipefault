@@ -134,12 +134,12 @@ def load_config(path: Path) -> LoadedConfig:
         raise ConfigError(f"{shown} does not exist") from None  # these messages say everything
     except OSError as error:  # its full text repeats the path
         raise ConfigError(f"cannot read {shown}: {error.strerror}") from None
-    except (UnicodeDecodeError, yaml.YAMLError) as error:
+    except (ValueError, RecursionError, yaml.YAMLError) as error:
         if isinstance(error, yaml.MarkedYAMLError):
             for mark in (error.context_mark, error.problem_mark):
                 if mark:  # keep the line number, but do not quote the line, which can hold a path
                     mark.buffer = None
-        raise ConfigError(f"cannot read {shown}: {error}") from None
+        raise ConfigError(f"cannot read {shown}: {error}", multiline=True) from None
     if not isinstance(data, dict):
         raise ConfigError(f"{shown} must contain settings such as 'version' and 'pipeline'")
     try:
@@ -194,7 +194,10 @@ def _as_config_error(error: ValidationError) -> ConfigError:
     if len(problems) == 1:
         path, message = problems[0]
         return ConfigError(message, path)
-    return ConfigError("\n".join(f"{path}: {message}" for path, message in problems))
+    return ConfigError(
+        "\n".join(" ".join(f"{path}: {message}".splitlines()) for path, message in problems),
+        multiline=True,
+    )
 
 
 def _path(loc: Sequence[int | str]) -> str:

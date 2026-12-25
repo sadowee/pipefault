@@ -10,10 +10,12 @@ class PipefaultError(Exception):
 class ConfigError(PipefaultError):
     """The configuration, or the input it points to, cannot produce a valid run."""
 
-    def __init__(self, message: str, path: str | None = None) -> None:
+    def __init__(self, message: str, path: str | None = None, *, multiline: bool = False) -> None:
         super().__init__(f"{path}: {message}" if path else message)
         self.message = message
         self.path = path
+        self.multiline = multiline
+        """False if a line break in the message can only come from a name in the user's data."""
 
 
 class BadReturnError(PipefaultError):

@@ -68,9 +68,8 @@ def test_an_import_error_hides_where_a_linked_module_really_is(
     real = tmp_path_factory.mktemp("elsewhere") / "proj_linked.py"
     real.write_text(
         "from pathlib import Path\n"
-        "raise ImportError(f'tried {__file__}, {Path(__file__).resolve()}', path=PATH)\n".replace(
-            "PATH", path
-        )
+        "tried = f'tried {__file__}, {Path(__file__).resolve()}'\n"
+        f"raise ImportError(tried, name='x', path={path})\n"
     )
     (tmp_path / "proj_linked.py").symlink_to(real)
 
@@ -111,6 +110,28 @@ def test_an_unusable_callable_is_a_config_error(
         load_callable(spec, tmp_path)
 
     assert caught.value.path == "pipeline.callable"
+
+
+@pytest.mark.parametrize("error", ["ImportError", "SyntaxError", "ParseError"])
+def test_an_import_error_the_module_wrote_itself_is_not_quoted(tmp_path: Path, error: str) -> None:
+    """It can hold data. Python's own, which name the missing module or the line, are shown."""
+    (tmp_path / f"proj_own_{error}.py").write_text(
+        "class ParseError(SyntaxError):\n    filename = 'orders.xml'\n"  # as lxml's
+        f"raise {error}('SECRET-7')\n"
+    )
+
+    with import_path(tmp_path), pytest.raises(ConfigError, match=error) as caught:
+        load_callable(f"proj_own_{error}:f", tmp_path)
+
+    assert "SECRET-7" not in str(caught.value)
+    assert "SECRET-7" in str(caught.value.__cause__)
+
+
+def test_a_failed_relative_import_is_explained(tmp_path: Path) -> None:
+    (tmp_path / "proj_relative.py").write_text("from . import helper\n")
+
+    with import_path(tmp_path), pytest.raises(ConfigError, match="attempted relative import"):
+        load_callable("proj_relative:f", tmp_path)
 
 
 def write(path: Path, source: str) -> Path:

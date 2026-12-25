@@ -2,6 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- Security fixes, from a review of the whole project:
+  - `pipefault demo` refuses to write through a link. In a cloned project, one could point at any of your files.
+  - The text of an `ImportError` or `SyntaxError` that your module raises itself is shown only with `--include-error-messages`, because it can quote data.
+  - A column name in an error message can no longer start a new line in the log or send codes to the terminal.
+  - A name in the GitHub summary can no longer show up as a link, an emoji or maths.
+- A config with an impossible date, or nested too deeply, is a configuration error (exit code 2) and not a failure of pipefault itself (4).
+
 ## 0.2.1 (2026-12-25)
 
 - Tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3. 4.2 is new, and so is 4.3 on Windows.

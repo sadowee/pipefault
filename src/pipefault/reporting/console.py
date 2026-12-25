@@ -180,11 +180,12 @@ def render_console(report: SuiteReport) -> str:
 def render_failure(error: BaseException, *, include_error_messages: bool) -> str:
     """Say why there is no report. An error's text can quote data, so it needs asking for."""
     if not isinstance(error, ConfigError):
-        detail = f": {error}" if include_error_messages else ""
+        detail = f": {one_line(str(error))}" if include_error_messages else ""
         return f"pipefault itself failed, so nothing was proven ({type(error).__name__}{detail})"
-    text = f"Configuration error\n{error}"
+    lines = str(error).splitlines() if error.multiline else [str(error)]
+    text = "\n".join(["Configuration error", *map(one_line, lines)])
     if error.__cause__ and include_error_messages:
-        text += f"\nCaused by: {error.__cause__}"
+        text += f"\nCaused by: {one_line(str(error.__cause__))}"
     elif error.__cause__:
         text += "\nAdd --include-error-messages for the original error."
     return text
