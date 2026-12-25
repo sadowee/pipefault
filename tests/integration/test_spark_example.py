@@ -79,6 +79,7 @@ def test_the_naive_version_fails_only_the_comparison(example: Path) -> None:
     assert nulls.status == Status.FAILED
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Spark needs Hadoop's programs to save there")
 def test_the_databricks_check_passes_here(
     example: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
