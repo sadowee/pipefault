@@ -281,9 +281,14 @@ def _unchecked_change(
     """Say how the output differs from the clean one, if no check compared them.
 
     Needs a ``matches_baseline`` in the suite: it knows the keys, and its second clean run
-    has shown that a difference comes from the fault.
+    has shown that a difference comes from the fault. The strictest one is used, because a loose
+    tolerance was meant for the scenarios it names.
     """
-    compare = next((a for a in assertions if isinstance(a, MatchesBaseline)), None)
+    compare = min(
+        (a for a in assertions if isinstance(a, MatchesBaseline)),
+        key=lambda a: (a.relative_tolerance, a.absolute_tolerance),
+        default=None,
+    )
     if compare is None or any(check.type == compare.type for check in checks):
         return ""
     result = _check(compare, output, clean_output)

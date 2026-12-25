@@ -47,7 +47,7 @@ A fault that cannot be injected, or that would change nothing, is a configuratio
 `numeric_shift` and `outliers` work on number columns (integers, floats and decimals) and keep the column's type.
 
 - Only finite values are used to compute the mean, spread and median, and only finite values change. Nulls, NaN and infinity stay as they are.
-- Whole-number and decimal columns are rounded. The arithmetic uses 64-bit floats, so whole numbers above 2^53 that change are approximate. Values that do not change stay exact.
+- Whole-number and decimal columns are rounded. The arithmetic uses 64-bit floats, so whole numbers above 2^53 and decimals with more than about 15 digits are approximate once changed. Values that do not change stay exact.
 - A new value that does not fit the type, such as a negative number in `UInt8`, is a configuration error. Values are never clipped.
 
 ## `duplicate_rows`

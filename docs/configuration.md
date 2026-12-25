@@ -122,9 +122,9 @@ A missing column makes a check fail, not error. A crash in your function under a
 
 ### Passing with changed output
 
-A scenario can pass every check while its output is different, for example when a gap in the data is filled with a wrong value. If the suite has a `matches_baseline` check that does not cover the scenario, the report compares the output anyway and adds what it found to the reason: `7 checks: 7 passed; the output differs from the clean run: values differ in cost (157 rows)`. This is information only and never changes a result or the exit code. Without a `matches_baseline` check there is no such comparison.
+A scenario can pass every check while its output is different, for example when a gap in the data is filled with a wrong value. If the suite has a `matches_baseline` check that does not cover the scenario, the report compares the output anyway and adds what it found to the reason: `7 checks: 7 passed; the output differs from the clean run: values differ in cost (157 rows)`. This is information only and never changes a result or the exit code. With several, the one with the lowest tolerance is used. Without one there is no such comparison.
 
-Many faults are meant to change the output. To limit how much, add a second `matches_baseline` with a tolerance:
+Many faults are meant to change the output. To limit how much, add a second `matches_baseline` with a tolerance. This one fails if any amount moves by more than 10%. A tolerance only applies to `Float32` and `Float64` values: nulls, other types and the set of rows must still match exactly.
 
 ```yaml
 - type: matches_baseline
@@ -272,7 +272,7 @@ Fails on a missing column, a wrong type, or an extra column, and reports them to
 | 3 | The pipeline fails on clean input, so no faults ran |
 | 4 | pipefault or its environment failed, so the run proves nothing |
 
-Read the report as well as the code. Reports hold no data values unless you pass `--include-error-messages`, because error messages can quote your data. They do hold your settings and column names.
+Read the report as well as the code. Reports hold no data values unless you pass `--include-error-messages`, because error messages can quote your data. They do hold your settings and column names, including names your function makes from data, as a pivot does.
 
 ## Run a suite from pytest
 

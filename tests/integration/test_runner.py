@@ -7,6 +7,8 @@ import pytest
 from polars.testing import assert_frame_equal
 from tests.conftest import CHECKS, ORDERS, MakeProject, Project
 
+from pipefault.assertions.base import CheckOutcome
+from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import load_config
 from pipefault.errors import ConfigError
 from pipefault.loading import import_path
@@ -143,6 +145,38 @@ def test_a_tolerance_the_user_chose_is_not_second_guessed(make_project: MakeProj
     report = run(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=compare))
 
     assert report.scenarios[1].reason == "1 check: 1 passed"
+
+
+def test_a_tolerance_meant_for_one_scenario_does_not_hide_changes_in_others(
+    make_project: MakeProject,
+) -> None:
+    compare = """
+  - {type: not_null, columns: [order_id]}
+  - {type: matches_baseline, keys: [order_id], scenarios: [shuffle_rows], absolute_tolerance: 1000}
+  - {type: matches_baseline, keys: [order_id], scenarios: [shuffle_rows]}
+"""
+    report = run(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=compare))
+
+    assert report.scenarios[1].reason == "1 check: 1 passed" + CHANGED
+
+
+def test_a_comparison_that_crashes_is_admitted(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compare = MatchesBaseline.evaluate
+
+    def crash_on_filled_values(
+        self: MatchesBaseline, output: pl.DataFrame, baseline: pl.DataFrame
+    ) -> CheckOutcome:
+        if output["amount"].min() == -1:
+            raise RuntimeError("SECRET-7")
+        return compare(self, output, baseline)
+
+    monkeypatch.setattr(MatchesBaseline, "evaluate", crash_on_filled_values)
+    lost = run(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=CHECKS + COMPARE)).scenarios[1]
+
+    assert lost.status == Status.PASSED
+    assert lost.reason == "1 check: 1 passed; the output could not be compared with the clean run"
 
 
 def test_a_crash_under_a_fault_is_a_failure(make_project: MakeProject) -> None:
