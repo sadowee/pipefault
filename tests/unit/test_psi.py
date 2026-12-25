@@ -39,6 +39,11 @@ def test_hand_calculated_counts() -> None:
     assert p_value == pytest.approx(6.57e-6, rel=1e-3)
 
 
+def test_the_statistic_uses_both_sample_sizes() -> None:
+    # 1/100 + 1/50 = 3/100.
+    assert chance(0.3, Bins(counts(50, 50), counts(20, 30), ""))[0] == pytest.approx(10)
+
+
 def test_swapping_the_samples_gives_the_same_value() -> None:
     assert psi(counts(80, 20), counts(50, 50)) == pytest.approx(BY_HAND)
 
@@ -94,6 +99,11 @@ def _normal(rng: np.random.Generator, rows: int) -> pl.Series:
     return pl.Series("x", rng.normal(size=rows))
 
 
+def _spiked(rng: np.random.Generator, rows: int) -> pl.Series:
+    """A third of the values are 0, in the middle of the others."""
+    return pl.Series("x", rng.normal(size=rows) * (rng.random(rows) > 1 / 3))
+
+
 def _long_tailed(rng: np.random.Generator, rows: int) -> pl.Series:
     weights = 1 / np.arange(1, 31)
     return pl.Series("x", rng.choice(30, size=rows, p=weights / weights.sum())).cast(pl.String)
@@ -106,7 +116,11 @@ def _equal(rng: np.random.Generator, rows: int) -> pl.Series:
 @pytest.mark.parametrize(
     ("draw", "sizes"),
     [
-        *((d, s) for d in (_normal, _long_tailed) for s in ((50, 50), (200, 200), (50, 1000))),
+        *(
+            (d, s)
+            for d in (_normal, _spiked, _long_tailed)
+            for s in ((50, 50), (200, 200), (50, 1000))
+        ),
         # At the other sizes all 200 categories are rare, so nothing would be tested.
         (_equal, (50, 50)),
         (_equal, (2000, 2000)),

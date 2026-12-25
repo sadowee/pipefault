@@ -75,6 +75,24 @@ def test_a_column_that_is_mostly_zeros_has_a_bin_for_the_rest() -> None:
     assert sides(counted(values, values)) == ([900, 100], [900, 100])
 
 
+@BOTH
+@pytest.mark.parametrize("changed", [0.0, 25.5, 99.0, 101.0])
+def test_a_change_beside_a_very_common_value_is_noticed(check: Check, changed: float) -> None:
+    """Every quantile is 100, so without a bin of its own it would share one with all below."""
+    reference = [float(v) for v in range(1, 51)] + [100.0] * 950
+
+    result = compare(check, reference, [changed] * 1000)
+
+    assert counted(reference, reference).reference.tolist() == [50, 950]
+    assert result.outcome is Outcome.DRIFT
+
+
+def test_a_new_number_between_a_few_known_ones_has_its_own_bin() -> None:
+    result = counted([1, 2, 3, 4] * 25, [2.5] * 100)
+
+    assert sides(result) == ([25, 25, 0, 25, 25], [0, 0, 100, 0, 0])
+
+
 def test_signed_zeros_are_one_category() -> None:
     assert sides(counted([0.0] * 100, [-0.0] * 100)) == ([100], [100])
 

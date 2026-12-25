@@ -3,6 +3,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 import pytest
+from pydantic import ValidationError
 from scipy.spatial import distance
 
 from pipefault.detectors.base import Comparison, Outcome
@@ -73,3 +74,8 @@ def test_defaults_and_column_types() -> None:
 
     assert (check.type, check.threshold, check.bins) == ("jensen_shannon", 0.04, 10)
     assert check.kinds == ("numbers", "text", "true/false")
+
+
+def test_a_threshold_that_nothing_can_reach_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        JensenShannon(columns=("x",), threshold=1.0)

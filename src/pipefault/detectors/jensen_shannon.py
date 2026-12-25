@@ -6,7 +6,7 @@ from typing import ClassVar, Literal
 
 import numpy as np
 
-from pipefault.detectors.base import Threshold
+from pipefault.detectors.base import Share
 from pipefault.detectors.binning import BinnedCheck, Bins
 
 
@@ -25,7 +25,7 @@ class JensenShannon(BinnedCheck):
     )
 
     type: Literal["jensen_shannon"] = "jensen_shannon"
-    threshold: Threshold = 0.04
+    threshold: Share = 0.04
 
     def _measure(self, bins: Bins) -> tuple[float, None]:
         # Imported here because only drift checks need it.

@@ -35,13 +35,17 @@ def bin_counts(reference: pl.Series, current: pl.Series, bins: int) -> Bins | No
     The reference must have at least one value. Missing values (null, and for numbers NaN and
     infinity) go in one more bin, if either side has any. Numbers with more than ``bins`` distinct
     values in the reference are cut at its quantiles, and a value equal to an edge falls in the
-    lower bin. Otherwise each value is a category, and so is each text or true/false value. A
-    category that is rare in both samples together is pooled with the other rare ones.
+    lower bin. A value so common that several quantiles meet there has a bin of its own.
+
+    Otherwise each value is a category, and so is each text or true/false value. A category that
+    is rare in both samples together is pooled with the other rare ones.
     """
     before, after = _present(reference), _present(current)
     values = before.to_numpy() if reference.dtype.is_numeric() else None
     if values is not None and len(np.unique(values)) > bins:
-        edges = np.unique(np.quantile(values, np.arange(1, bins) / bins))
+        edges, times = np.unique(np.quantile(values, np.arange(1, bins) / bins), return_counts=True)
+        # A value that fills whole bins gets its own, or it would share one with all just below.
+        edges = np.union1d(edges, np.nextafter(edges[times > 1], -np.inf))
         a, b = (
             np.bincount(np.searchsorted(edges, side, side="left"), minlength=len(edges) + 1)
             for side in (values, after.to_numpy())
