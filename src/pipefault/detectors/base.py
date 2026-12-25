@@ -1,0 +1,176 @@
+"""What every detector shares: its settings, its result and the rule that decides."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Annotated, ClassVar
+
+import polars as pl
+from pydantic import BaseModel, ConfigDict, Field
+
+from pipefault.dtypes import dtype_name
+from pipefault.scenarios.base import Names
+
+Threshold = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
+Alpha = Annotated[float, Field(gt=0, lt=1, strict=True)]
+
+
+class Outcome(StrEnum):
+    DRIFT = "drift"
+    NO_DRIFT = "no_drift"
+    NOT_ENOUGH_DATA = "not_enough_data"
+    """The difference is large enough to matter, but chance could explain it."""
+    NOT_COMPARED = "not_compared"
+
+
+@dataclass(frozen=True)
+class Sample:
+    """How much of one column there was to compare."""
+
+    rows: int
+    missing: int
+    """Null, and for numbers also NaN and infinity."""
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """What a detector found. It never contains data values, so no bin edges or categories."""
+
+    outcome: Outcome
+    message: str
+    """For people. The other fields hold the same facts for machines."""
+    method: str
+    """The hypothesis, any bins, and how missing values were treated."""
+    reference_rows: int
+    current_rows: int
+    reference_missing: int
+    current_missing: int
+    effect: float | None = None
+    """The size of the difference, which is compared with the threshold."""
+    statistic: float | None = None
+    """The test statistic behind ``p_value``."""
+    p_value: float | None = None
+    false_alarm_rate: float | None = None
+    """How often chance alone would put the effect above the threshold, where that is known."""
+
+
+class DriftCheck(BaseModel):
+    """A validated config entry that knows how to compare a column of two datasets.
+
+    Drift means that the difference is above ``threshold``, and that a difference this large would
+    appear by chance in fewer than ``alpha`` of samples from one unchanged source.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    label: ClassVar[str] = ""
+    """What the effect is called in messages."""
+    kinds: ClassVar[tuple[str, ...]] = ("numbers", "text", "true/false")
+    """The kinds of column it can compare."""
+
+    type: str
+    columns: Names
+    threshold: Threshold
+    alpha: Alpha = 0.01
+    blocking: bool = False
+
+    def problem(self, reference: pl.DataFrame, current: pl.DataFrame, column: str) -> str | None:
+        """Say why the column cannot be compared, if it cannot."""
+        sides = {"reference": reference, "input": current}
+        for side, frame in sides.items():
+            if column not in frame.columns:
+                return f"column '{column}' is not in the {side}"
+        for frame in sides.values():
+            if _kind(frame.schema[column]) not in self.kinds:
+                return (
+                    f"column '{column}' is {dtype_name(frame.schema[column])}, "
+                    f"but {self.type} needs {' or '.join(self.kinds)}"
+                )
+        before, after = reference.schema[column], current.schema[column]
+        if _kind(before) != _kind(after):
+            return (
+                f"column '{column}' is {dtype_name(before)} in the reference "
+                f"and {dtype_name(after)} in the input"
+            )
+        return None
+
+    def compare(self, reference: pl.DataFrame, current: pl.DataFrame, column: str) -> Comparison:
+        """Compare one column. Every reason for not being able to is a result, not an error."""
+        problem = self.problem(reference, current, column)
+        for side, frame in (("reference", reference), ("input", current)):
+            if problem is None and frame.is_empty():
+                problem = f"the {side} has no rows"
+        if problem is not None:
+            return not_compared(problem, Sample(reference.height, 0), Sample(current.height, 0))
+        return self._compare(reference, current, column)
+
+    def _compare(self, reference: pl.DataFrame, current: pl.DataFrame, column: str) -> Comparison:
+        """Compare a column that has rows on both sides and a type this detector supports."""
+        raise NotImplementedError
+
+    def _result(
+        self,
+        reference: Sample,
+        current: Sample,
+        *,
+        method: str,
+        effect: float,
+        statistic: float,
+        p_value: float,
+    ) -> Comparison:
+        outcome = decide(effect, self.threshold, p_value, self.alpha)
+        found = f"{self.label or self.type} {effect:.3g}"
+        limit = f"{self.threshold:g}"
+        verdict = {
+            Outcome.DRIFT: f"{found}, above {limit}",
+            Outcome.NO_DRIFT: f"{found}, not above {limit}",
+            Outcome.NOT_ENOUGH_DATA: (
+                f"not enough data to say: {found} is above {limit}, but chance could explain it"
+            ),
+        }[outcome]
+        return Comparison(
+            outcome=outcome,
+            message=f"{verdict}; p {p_value:.3g}; {_sizes(reference, current)}",
+            method=method,
+            reference_rows=reference.rows,
+            current_rows=current.rows,
+            reference_missing=reference.missing,
+            current_missing=current.missing,
+            effect=effect,
+            statistic=statistic,
+            p_value=p_value,
+        )
+
+
+def decide(effect: float, threshold: float, p_value: float, alpha: float) -> Outcome:
+    """The one rule. A p-value alone never decides, and neither does a threshold alone."""
+    if effect <= threshold:
+        return Outcome.NO_DRIFT
+    return Outcome.DRIFT if p_value < alpha else Outcome.NOT_ENOUGH_DATA
+
+
+def not_compared(why: str, reference: Sample, current: Sample) -> Comparison:
+    return Comparison(
+        outcome=Outcome.NOT_COMPARED,
+        message=why,
+        method="",
+        reference_rows=reference.rows,
+        current_rows=current.rows,
+        reference_missing=reference.missing,
+        current_missing=current.missing,
+    )
+
+
+def _sizes(reference: Sample, current: Sample) -> str:
+    text = f"{reference.rows} and {current.rows} rows"
+    if reference.missing or current.missing:
+        text += f", {reference.missing} and {current.missing} of them missing"
+    return text
+
+
+def _kind(dtype: pl.DataType) -> str | None:
+    if dtype.is_numeric():
+        return "numbers"
+    if isinstance(dtype, pl.String | pl.Categorical | pl.Enum):
+        return "text"
+    return "true/false" if isinstance(dtype, pl.Boolean) else None
