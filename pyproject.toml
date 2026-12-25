@@ -47,15 +47,21 @@ path = "src/pipefault/__init__.py"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/tests", "/README.md", "/LICENSE"]
+# The benchmark is not distributed, so neither are the tests that import it.
+exclude = ["/tests/**/test_benchmark*.py"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pipefault"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # for benchmarks, which is not installed
 addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
 filterwarnings = ["error"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "benchmarks"]
 mypy_path = "src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
@@ -71,6 +77,9 @@ extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["A", "ARG", "B", "C4", "E", "F", "I", "N", "PT", "PTH", "RUF", "S", "SIM", "T20", "UP", "W"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["benchmarks"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
