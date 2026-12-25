@@ -1,12 +1,15 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+from io import StringIO
 from pathlib import Path
 
 import polars as pl
 import pytest
+import typer
 from tests.conftest import CHECKS, MakeProject, Project
 from typer.testing import CliRunner, Result
 
@@ -34,7 +37,7 @@ def test_success_exits_0_and_writes_both_reports(make_project: MakeProject) -> N
     result = run(project)
 
     assert result.exit_code == 0
-    assert "pipefault: passed" in result.stdout
+    assert result.stdout.startswith(" PASSED  1 of 1 scenario passed")
     assert [path.name for path in reports(project)] == ["report.json", "report.md"]
     assert json.loads(reports(project)[0].read_text())["status"] == "passed"
     assert reports(project)[1].parent.name in result.stdout
@@ -58,6 +61,43 @@ def test_a_name_the_console_cannot_show_does_not_change_the_result(
 
     assert (result.returncode, result.stderr) == (1, b"")
     assert b"unique(z\\u0142)" in result.stdout
+    assert b"\n failed   duplicate_rows  " in result.stdout.replace(b"\r", b"")
+
+
+class Terminal(StringIO):
+    encoding = "utf-8"
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("setting", ["", "1"])
+def test_colour_is_for_terminals_unless_turned_off(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    for name, value in {"TERM": "xterm-256color", "NO_COLOR": setting, "COLUMNS": "60"}.items():
+        monkeypatch.setenv(name, value)
+    screen = Terminal()
+    monkeypatch.setattr(sys, "stdout", screen)
+    project = make_project()
+
+    with pytest.raises(typer.Exit):
+        cli.run(project.config)
+
+    shown = screen.getvalue()
+    assert "passed" in shown
+    assert ("[32m" in shown) is (setting == "")
+    *lines, saved = re.sub(r"\x1b\[[\d;]*m", "", shown).splitlines()
+    assert max(map(len, lines)) <= 60
+    assert Path(saved.removeprefix(" Report  ")).is_file()  # whole, so that it can be copied
+
+
+def test_nothing_is_coloured_when_piped(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")  # some build servers set it for every tool
+
+    assert "\x1b" not in run(make_project()).output
 
 
 def test_a_blocking_failure_exits_1(make_project: MakeProject) -> None:
@@ -66,7 +106,7 @@ def test_a_blocking_failure_exits_1(make_project: MakeProject) -> None:
     result = run(project)
 
     assert result.exit_code == 1
-    assert "pipefault: failed" in result.stdout
+    assert result.stdout.startswith(" FAILED  1 of 1 scenario failed")
     assert len(reports(project)) == 2
 
 
@@ -76,7 +116,7 @@ def test_a_config_mistake_exits_2_and_writes_nothing(make_project: MakeProject) 
     result = run(project)
 
     assert result.exit_code == 2
-    assert "scenarios[0].fraction" in result.stderr
+    assert result.stderr.startswith(" CONFIG ERROR  Nothing was run\n\n scenarios[0].fraction: ")
     assert result.stdout == ""
     assert reports(project) == []
 
@@ -123,7 +163,7 @@ def test_an_invalid_baseline_exits_3(make_project: MakeProject) -> None:
     result = run(make_project("raise ValueError('SECRET-7')"))
 
     assert result.exit_code == 3
-    assert "baseline invalid" in result.stdout
+    assert result.stdout.startswith(" BASELINE INVALID ")
 
 
 def test_a_harness_error_exits_4(
@@ -170,7 +210,7 @@ def test_a_panic_outside_the_pipeline_exits_4(
     def panic(*_: object) -> None:
         raise pl.exceptions.PanicException("SECRET-7")
 
-    monkeypatch.setattr(cli, "render_console", panic)
+    monkeypatch.setattr(cli, "report_view", panic)
 
     result = run(make_project())
 
@@ -259,7 +299,7 @@ def test_an_unwritable_github_summary_does_not_change_the_verdict(
 
     assert result.exit_code == exit_code
     assert "could not write the GitHub summary" in result.stderr
-    assert "pipefault: " in result.stdout
+    assert "clean input" in result.stdout
 
 
 def test_an_ordinary_mistake_does_not_suggest_a_hidden_error(make_project: MakeProject) -> None:

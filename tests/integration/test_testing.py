@@ -46,7 +46,7 @@ def test_a_passing_suite_passes_and_returns_the_report(make_project: MakeProject
     [
         ("return df", {"assertions": UNIQUE}, 1, "duplicated key"),
         ("return df", {"scenarios": "  - {type: nope}"}, 2, "scenarios\\[0\\]"),
-        ("raise ValueError('SECRET-7')", {}, 3, "baseline invalid"),
+        ("raise ValueError('SECRET-7')", {}, 3, "BASELINE INVALID"),
         ("pl.DataFrame().write_parquet(DATA)\nreturn df", {}, 4, "changed during the run"),
     ],
 )

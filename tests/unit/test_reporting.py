@@ -1,9 +1,11 @@
 import json
 import re
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.console import Console
 
 from pipefault.config import load_config
 from pipefault.errors import ConfigError
@@ -26,6 +28,7 @@ from pipefault.reporting import (
     render_markdown,
     write_reports,
 )
+from pipefault.reporting.console import plain, report_view
 
 NASTY = "a|b\nc`d<img src=x>"
 
@@ -184,7 +187,7 @@ def test_markdown_ends_with_baseline_and_run_facts() -> None:
 @pytest.mark.parametrize("render", [render_markdown, render_console])
 def test_invalid_baseline_is_stated_and_not_run_scenarios_listed(render: Any) -> None:
     text = render(invalid_report())
-    assert "baseline was invalid" in text.lower()
+    assert "baseline" in text.lower()
     assert re.search(r"Did not run: duplicate.{0,2}rows, nulls", text)
     assert "two clean runs differ" in text
     assert "3 duplicate keys" in text
@@ -208,7 +211,7 @@ def test_skips_never_read_as_a_pass(render: Any) -> None:
     text = render(skipped)
     assert "nothing was checked" in text.splitlines()[0]
     partly = report(scenarios=[scenario(assertions=[check(), check(Status.SKIPPED)])])
-    assert "passed (1 check skipped: nothing was checked)" in render(partly)
+    assert "nothing was checked" in render(partly)
 
 
 def test_warning_is_worded() -> None:
@@ -318,14 +321,114 @@ def test_each_config_mistake_has_a_line_of_its_own(tmp_path: Path) -> None:
     assert any(line.startswith("x ::error::forged: ") for line in lines)
 
 
-def test_console_is_plain_and_one_line_per_item() -> None:
-    text = render_console(failed_report())
-    lines = text.splitlines()
-    assert text.endswith("\n")
-    assert not any(line.startswith(("#", "|")) for line in lines)
-    assert sum(line.startswith("  failed") for line in lines) == 2
-    assert any(line.startswith("      failed: matches_baseline(customer_id)") for line in lines)
-    assert any("Pipeline failure: KeyError at orders.py:12" in line for line in lines)
+FAILED = """\
+ FAILED  2 of 4 scenarios failed, 1 check skipped
+ pipelines.orders:transform on data/orders.parquet
+
+ passed   clean input     500 rows in, 100 rows out
+
+ failed   duplicate_rows  appended 25 duplicate rows
+            failed   matches_baseline(customer_id): 12 rows differ in column total
+            passed   1 other check
+
+ skipped  nulls           appended 25 duplicate rows
+            skipped  unique(customer_id): nothing was checked: no rows to check
+
+ failed   crash           appended 25 duplicate rows
+            the pipeline raised
+            KeyError at orders.py:12
+
+ passed   shuffle         appended 25 duplicate rows, 1 check passed
+
+ 2 failed, 1 passed, 1 skipped
+ seed 42, input data/orders.parquet, 500 rows, sha256 0123456789ab, engine polars, \
+pipefault 0.1.0, polars 1.30.0
+"""
+
+
+def test_the_console_puts_the_verdict_first_and_each_problem_under_its_fault() -> None:
+    assert render_console(failed_report()) == FAILED
+
+
+def test_marks_go_before_the_words() -> None:
+    lines = plain(report_view(failed_report(), marks=True)).splitlines()
+    assert " ✓ passed   clean input     500 rows in, 100 rows out" in lines
+    assert " ✗ failed   duplicate_rows  appended 25 duplicate rows" in lines
+    assert " - skipped  nulls           appended 25 duplicate rows" in lines
+
+
+@pytest.mark.parametrize(
+    ("result", "first_line"),
+    [
+        (report(), " PASSED  1 of 1 scenario passed"),
+        (
+            report(scenarios=[scenario(assertions=[check(), check(Status.SKIPPED)])]),
+            " PASSED  1 of 1 scenario passed, 1 check skipped",
+        ),
+        (
+            report(SuiteStatus.WARNING, scenarios=[scenario(), scenario("b", Status.WARNING)]),
+            " WARNING  1 of 2 scenarios gave a warning. Only non-blocking checks failed.",
+        ),
+        (
+            report(SuiteStatus.SKIPPED, scenarios=[scenario(status=Status.SKIPPED)]),
+            " SKIPPED  1 of 1 scenario skipped: nothing was checked",
+        ),
+        (
+            report(SuiteStatus.SKIPPED, scenarios=[]),
+            " SKIPPED  No scenarios ran, so nothing was checked.",
+        ),
+        (
+            invalid_report(),
+            " BASELINE INVALID  The clean input already fails, so no faults were tested."
+            " Fix this first.",
+        ),
+        (
+            report(SuiteStatus.ERROR, error="it broke"),
+            " ERROR  The harness failed, so this run proves nothing: it broke",
+        ),
+    ],
+)
+def test_the_first_line_says_how_it_went(result: SuiteReport, first_line: str) -> None:
+    assert render_console(result).splitlines()[0] == first_line
+
+
+def test_a_pass_whose_output_changed_still_says_so() -> None:
+    changed = scenario(reason="1 check: 1 passed; the output differs from the clean run: 1 row")
+    text = render_console(report(scenarios=[changed]))
+    assert "\n            the output differs from the clean run: 1 row\n" in text
+
+
+def in_a_terminal(result: SuiteReport, width: int) -> str:
+    screen = Console(
+        file=StringIO(), force_terminal=True, color_system="standard", width=width, highlight=False
+    )
+    with screen.capture() as shown:
+        screen.print(report_view(result, marks=True))
+    return shown.get()
+
+
+def test_results_are_coloured_in_a_terminal() -> None:
+    shown = in_a_terminal(failed_report(), 100)
+    assert "\x1b[32m✓ passed" in shown
+    assert "\x1b[31m✗ failed" in shown
+    assert "\x1b[33m- skipped" in shown
+
+
+def test_names_cannot_style_the_output() -> None:
+    hostile = report(scenarios=[scenario("[red]x[/red]", summary="[link=http://a.b]:tada:")])
+    assert "[red]x[/red]  [link=http://a.b]:tada:" in render_console(hostile)
+
+
+def test_long_text_wraps_in_its_column_and_is_never_cut() -> None:
+    name = "a_very_long_name_" * 5
+    long = report(scenarios=[scenario(name, summary="many words " * 20)])
+
+    lines = re.sub(r"\x1b\[[\d;]*m", "", in_a_terminal(long, 60)).splitlines()
+
+    assert max(map(len, lines)) <= 60
+    assert " ".join(lines).count("many") == 20
+    assert name in render_console(long)
+    assert all(line == line.rstrip() for line in render_console(long).splitlines())
 
 
 def test_console_strips_control_characters_from_user_text() -> None:

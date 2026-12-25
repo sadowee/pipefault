@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.console import Console, Group, RenderableType
+from rich.text import Text
 
 from pipefault import __version__
 from pipefault.config import load_config
@@ -15,13 +17,12 @@ from pipefault.demo import write_demo
 from pipefault.errors import ConfigError
 from pipefault.models import EXIT_CODES, EXIT_CONFIG_ERROR, SuiteReport, SuiteStatus
 from pipefault.reporting import (
-    render_console,
-    render_failure,
     render_failure_markdown,
     render_markdown,
     write_github_summary,
     write_reports,
 )
+from pipefault.reporting.console import MARKS, badge, failure_view, one_line, plain, report_view
 from pipefault.runner import run_suite
 from pipefault.starter import STARTER_CONFIG
 
@@ -96,15 +97,16 @@ def init(
         with config.open("x", encoding="utf-8", newline="\n") as file:
             file.write(STARTER_CONFIG)
     except FileExistsError as error:
-        typer.echo(f"{config} already exists, so nothing was changed", err=True)
+        _show_error(f"{config} already exists, so nothing was changed")
         raise typer.Exit(EXIT_CONFIG_ERROR) from error
     except OSError as error:
-        typer.echo(f"Could not write {config}: {error}", err=True)
+        _show_error(f"Could not write {config}: {error}")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
+    _show(badge(SuiteStatus.PASSED, one_line(str(config)), "CREATED"))
     typer.echo(
-        f"Created {config}. It expects a function pipelines.orders:transform and test data in\n"
-        "data/orders.parquet. Edit the lines marked CHANGE to use your own, then run:\n"
-        f"pipefault run{'' if config == Path('pipefault.yaml') else f' -c {config}'}"
+        "\n It expects a function pipelines.orders:transform and test data in data/orders.parquet."
+        "\n Edit the lines marked CHANGE to use your own, then run:\n"
+        f"\n   pipefault run{'' if config == Path('pipefault.yaml') else f' -c {config}'}"
     )
 
 
@@ -115,25 +117,56 @@ def demo() -> None:
     try:
         naive, hardened = write_demo(directory)
     except OSError as error:
-        typer.echo(f"Could not write the demo to {directory}: {error}", err=True)
+        _show_error(f"Could not write the demo to {directory}: {error}")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
 
-    typer.echo("Two pipelines add up revenue per customer from the same 500 made-up orders.\n")
-    typer.echo("1. The naive pipeline. It works on clean data.\n")
+    typer.echo(" Two pipelines add up revenue per customer from the same 500 made-up orders.\n")
+    _show(_heading("1. The naive pipeline", "It works on clean data."))
     first = _run_and_report(naive)
     typer.echo(
-        "\nSome orders arrived twice, so revenue is too high. The output has no nulls and no\n"
-        "duplicate customers, so ordinary checks pass. Comparing with the clean run finds it.\n"
+        "\n Some orders arrived twice, so revenue is too high. The output has no nulls and no"
+        "\n duplicate customers, so ordinary checks pass. Comparing with the clean run finds it.\n"
     )
-    typer.echo(
-        "2. The hardened pipeline. It counts each order once and labels unknown customers.\n"
+    _show(
+        _heading(
+            "2. The hardened pipeline", "It counts each order once and labels unknown customers."
+        )
     )
     second = _run_and_report(hardened)
 
     if (first.status, second.status) != (SuiteStatus.FAILED, SuiteStatus.PASSED):
-        typer.echo("\nThe demo did not behave as designed. Please report this.", err=True)
+        typer.echo(err=True)
+        _show_error("The demo did not behave as designed. Please report this.")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR])
-    typer.echo(f"\nThe failure above is the point of the demo. Try it: pipefault run -c {naive}")
+    typer.echo(
+        "\n The first pipeline failed on purpose: that is what a broken contract looks like."
+        f"\n Run it yourself:\n\n   pipefault run -c {naive}"
+    )
+
+
+def _heading(title: str, text: str) -> RenderableType:
+    return Group(Text(f" {title}", "bold cyan"), Text(f" {text}\n"))
+
+
+def _show(view: RenderableType, *, err: bool = False) -> None:
+    """Print in colour and to the width of a terminal, or as plain text anywhere else."""
+    stream = sys.stderr if err else sys.stdout
+    if stream.isatty():
+        Console(file=stream, highlight=False, force_jupyter=False).print(view)
+    else:
+        typer.echo(plain(view), nl=False, err=err)
+
+
+def _show_error(text: str) -> None:
+    _show(badge(SuiteStatus.ERROR, one_line(text)), err=True)
+
+
+def _can_print_marks() -> bool:
+    try:
+        MARKS.encode(sys.stdout.encoding or "utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _run_and_report(
@@ -144,12 +177,12 @@ def _run_and_report(
         loaded = load_config(config)
         report = run_suite(loaded, include_error_messages=include_error_messages)
         directory = write_reports(report, loaded.base_dir / loaded.config.run.output_dir)
-        typer.echo(render_console(report), nl=False)
-        typer.echo(f"Reports: {_relative(directory)}")
+        _show(report_view(report, marks=_can_print_marks()))
+        typer.echo(f" Report  {_relative(directory / 'report.md')}")  # never wrapped, to copy it
     except KeyboardInterrupt:
         raise
     except BaseException as error:  # Polars panics are not Exceptions
-        typer.echo(render_failure(error, include_error_messages=include_error_messages), err=True)
+        _show(failure_view(error, include_error_messages=include_error_messages), err=True)
         if summary:
             _summarise(
                 render_failure_markdown(error, include_error_messages=include_error_messages)
@@ -165,7 +198,8 @@ def _summarise(markdown: str) -> None:
     try:
         write_github_summary(markdown)
     except OSError as error:  # the verdict and the saved reports are still good
-        typer.echo(f"Warning: could not write the GitHub summary: {error}", err=True)
+        text = one_line(f"could not write the GitHub summary: {error}")
+        _show(badge(SuiteStatus.WARNING, text), err=True)
 
 
 def _relative(path: Path) -> Path:
