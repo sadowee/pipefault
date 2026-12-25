@@ -156,7 +156,7 @@ class DriftCheck(BaseModel):
         message = f"{verdict}; p {p_value:.3g}; {_sizes(reference, current)}"
         if false_alarm_rate is not None and false_alarm_rate > _TOO_OFTEN:
             message += (
-                f"; with this few rows, chance alone puts it above {limit} "
+                f"; with this few rows for this many bins, chance alone puts it above {limit} "
                 f"in about {false_alarm_rate:.0%} of samples"
             )
         return Comparison(

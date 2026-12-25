@@ -18,9 +18,7 @@ BOTH = pytest.mark.parametrize("check", [PSI, JensenShannon])
 
 
 def counted(reference: Any, current: Any, bins: int = 10) -> Bins:
-    result = bin_counts(pl.Series("x", reference), pl.Series("x", current), bins)
-    assert result is not None
-    return result
+    return bin_counts(pl.Series("x", reference), pl.Series("x", current), bins)
 
 
 def sides(result: Bins) -> tuple[list[int], list[int]]:
@@ -87,6 +85,77 @@ def test_a_change_beside_a_very_common_value_is_noticed(check: Check, changed: f
     assert result.outcome is Outcome.DRIFT
 
 
+@BOTH
+@pytest.mark.parametrize(("share", "bins"), [(0.95, 2), (0.25, 10), (0.15, 10), (0.1, 10)])
+@pytest.mark.parametrize("spike", [-1.0, 25.0, 100.0])
+@pytest.mark.parametrize("step", [-0.01, 0.01])
+def test_a_common_value_that_moves_is_noticed(
+    check: Check, share: float, bins: int, spike: float, step: float
+) -> None:
+    """Whether one quantile, several or none meet at the value."""
+    common = round(1000 * share)
+    others = np.linspace(0, 50, 1000 - common).tolist()
+    reference = [spike] * common + others
+
+    result = check(columns=("x",), bins=bins, threshold=0.01).compare(
+        pl.DataFrame({"x": reference}), pl.DataFrame({"x": [spike + step] * common + others}), "x"
+    )
+
+    assert result.outcome is Outcome.DRIFT
+
+
+@BOTH
+@pytest.mark.parametrize("nulls", [900, 1000])
+def test_ids_that_go_missing_are_drift(check: Check, nulls: int) -> None:
+    ids = [f"id-{i}" for i in range(1000)]
+
+    result = compare(check, ids, pl.Series(ids[nulls:] + [None] * nulls, dtype=pl.String))
+
+    assert result.outcome is Outcome.DRIFT
+    assert "0 bins" not in result.method
+
+
+@BOTH
+def test_ids_with_the_same_missing_share_are_not_compared(check: Check) -> None:
+    """The values were not compared, so this is not a pass."""
+    ids = [*(f"id-{i}" for i in range(990)), *[None] * 10]
+
+    result = compare(check, ids, [*ids[:-10], *[None] * 12])
+
+    assert result.outcome is Outcome.NOT_COMPARED
+    assert result.message == "column 'x' has no category that is common enough to compare"
+
+
+@BOTH
+@pytest.mark.parametrize("rows", [(4, 1000), (1000, 4)])
+def test_fewer_than_five_rows_are_not_compared(check: Check, rows: tuple[int, int]) -> None:
+    result = compare(check, *(np.arange(n, dtype=float) for n in rows))
+
+    assert result.outcome is Outcome.NOT_COMPARED
+    assert result.message == "4 rows are too few to compare shares"
+
+
+@pytest.mark.parametrize(("bins", "middle"), [(2, 0), (10, 20)])
+def test_the_largest_floats_do_not_overflow(bins: int, middle: int) -> None:
+    largest = float(np.finfo(float).max)
+    small = np.linspace(-1, 1, middle).tolist()
+    reference = [-largest] * 10 + [-1.6e308, *small, 1.6e308] + [largest] * 10
+
+    same = counted(reference, reference, bins)
+    moved = counted(reference, [largest] * 42, bins)
+
+    assert same.reference.tolist() == same.current.tolist()
+    assert len(same.reference) > 1
+    assert moved.current.tolist()[-1] == 42
+
+
+def test_rare_is_judged_by_all_rows_missing_ones_too() -> None:
+    # 100 rows each, so 10 rows in both together are enough. Of 84 and 9 it would take 52.
+    result = counted(["a"] * 72 + ["b"] * 12 + [None] * 16, ["a"] * 5 + ["b"] * 4 + [None] * 91)
+
+    assert result.rule == "2 bins, one per category, 1 bin for missing values"
+
+
 def test_a_few_numbers_such_as_status_codes_are_each_a_category() -> None:
     """Every quantile is 200, so quantile bins would not tell 404 from 500."""
     result = counted([200] * 900 + [404] * 80 + [500] * 20, [200] * 900 + [404] * 20 + [500] * 80)
@@ -115,7 +184,6 @@ def test_signed_zeros_are_one_category() -> None:
 def test_each_category_is_a_bin(reference: pl.Series, current: pl.Series) -> None:
     result = bin_counts(reference, current, 10)
 
-    assert result is not None
     assert sides(result) == ([70, 30], [40, 60])
 
 
@@ -148,7 +216,7 @@ def test_the_pooling_limit_is_five_in_the_smaller_sample() -> None:
 def test_ids_have_no_category_to_compare() -> None:
     ids = pl.Series("x", np.arange(10_000)).cast(pl.String)
 
-    assert bin_counts(ids, ids, 10) is None
+    assert bin_counts(ids, ids, 10).only_missing
     result = compare(PSI, ids, ids)
     assert result.outcome is Outcome.NOT_COMPARED
     assert result.message == "column 'x' has no category that is common enough to compare"

@@ -105,7 +105,11 @@ def test_the_message_states_the_decision_and_its_numbers() -> None:
     [
         (None, ""),
         (0.01, ""),
-        (0.35, "; with this few rows, chance alone puts it above 0.5 in about 35% of samples"),
+        (
+            0.35,
+            "; with this few rows for this many bins, chance alone puts it above 0.5 "
+            "in about 35% of samples",
+        ),
     ],
 )
 def test_a_threshold_that_chance_often_passes_is_pointed_out(

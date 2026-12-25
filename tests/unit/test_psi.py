@@ -104,6 +104,13 @@ def _spiked(rng: np.random.Generator, rows: int) -> pl.Series:
     return pl.Series("x", rng.normal(size=rows) * (rng.random(rows) > 1 / 3))
 
 
+def _barely_common(rng: np.random.Generator, rows: int) -> pl.Series:
+    """Ten values hold about a tenth of the rows each, so chance decides which get their own bin."""
+    return pl.Series(
+        "x", np.where(rng.random(rows) < 0.9, rng.integers(9, size=rows), rng.random(rows))
+    )
+
+
 def _long_tailed(rng: np.random.Generator, rows: int) -> pl.Series:
     weights = 1 / np.arange(1, 31)
     return pl.Series("x", rng.choice(30, size=rows, p=weights / weights.sum())).cast(pl.String)
@@ -118,11 +125,10 @@ def _equal(rng: np.random.Generator, rows: int) -> pl.Series:
     [
         *(
             (d, s)
-            for d in (_normal, _spiked, _long_tailed)
+            for d in (_normal, _spiked, _barely_common, _long_tailed)
             for s in ((50, 50), (200, 200), (50, 1000))
         ),
-        # At the other sizes all 200 categories are rare, so nothing would be tested.
-        (_equal, (50, 50)),
+        # At smaller sizes all 200 categories are rare, so nothing would be tested.
         (_equal, (2000, 2000)),
     ],
 )
@@ -132,7 +138,6 @@ def test_small_p_values_are_rare_without_a_shift(draw: Any, sizes: tuple[int, in
     alarms = 0
     for _ in range(2000):
         bins = bin_counts(draw(rng, sizes[0]), draw(rng, sizes[1]), 10)
-        if bins is not None:
-            alarms += chance(psi(bins.reference, bins.current), bins)[1] < 0.01
+        alarms += chance(psi(bins.reference, bins.current), bins)[1] < 0.01
 
     assert alarms <= 40
