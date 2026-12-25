@@ -62,3 +62,18 @@ def test_latency_rows_count_every_sequence() -> None:
     assert row["median_batches"] == "3"
     assert (row["never_detected"], row["never_detected_rate"]) == ("1", "0.2500")
     assert (row["early_alarm"], row["early_alarm_rate"]) == ("1", "0.2500")
+
+
+def test_the_summary_has_a_row_per_case_and_a_column_per_detector() -> None:
+    unchanged, changed = Counter({"drift": 0, "no_drift": 10}), Counter({"drift": 5})
+    counts = {
+        ("none", 1000): {"psi": unchanged, "ks": unchanged},
+        ("missing", 1000): {"psi": changed, "ks": unchanged},
+        ("none", 50): {"psi": changed, "ks": changed},
+        ("missing", 50): {"psi": unchanged, "ks": changed},
+    }
+
+    assert run.summary(run.detection_rows(counts, trials=10)) == [
+        ["none", "0.0%", "not scored", "0.0%", "not scored"],
+        ["missing", "50.0%", "not scored", "0.0%", "not scored"],
+    ]

@@ -37,6 +37,7 @@ from pipefault.detectors.robust_zscore import RobustZScore
 
 SIZES = (50, 100, 200, 500, 1000, 5000)
 PSI_SIZES = (50, 100, 200, 500)
+SUMMARY_SIZE = 1000
 # The PSI table and the latency runs scale with --trials: 4,000 and 500 at the default of 1,000.
 PSI_TRIALS_PER_TRIAL = 4
 TRIALS_PER_SEQUENCE = 2
@@ -228,6 +229,20 @@ def _tiny(value: str) -> str:
     return "under 0.001%" if float(value) < 0.00001 else f"{float(value):.3%}"
 
 
+def summary(detection: list[dict[str, str]]) -> list[list[str]]:
+    """The alarm rate of every detector on every case, at one size."""
+    rates = {
+        (row["case"], row["detector"]): _share(row["alarm_rate"])
+        for row in detection
+        if row["rows"] == str(SUMMARY_SIZE)
+    }
+    cases = dict.fromkeys(case for case, _ in rates)
+    return [
+        [case, *(rates.get((case, detector), "not scored") for detector in DETECTORS)]
+        for case in cases
+    ]
+
+
 def report(
     seed: int,
     trials: int,
@@ -301,6 +316,9 @@ def report(
         "comparison for every unchanged one; with fewer changes, precision is lower. "
         '"Undefined" means there were no alarms to judge.',
         "",
+        f"Alarm rates with {SUMMARY_SIZE:,} rows a side:",
+        "",
+        *_markdown("summary", ["Case", *(f"`{name}`" for name in DETECTORS)], summary(detection)),
     ]
     for detector in DETECTORS:
         lines += [f"### {detector}", ""]
