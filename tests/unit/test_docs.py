@@ -4,16 +4,19 @@ import re
 from pathlib import Path
 from typing import Any, get_args
 
+import polars as pl
 import pytest
 import yaml
 
 from pipefault.config import AnyAssertion, AnyDriftCheck, AnyScenario, load_config
+from pipefault.engines import spark
 
 ROOT = Path(__file__).parents[2]
 SCENARIOS = ROOT / "docs" / "scenarios.md"
 README = ROOT / "README.md"
 CONFIGURATION = ROOT / "docs" / "configuration.md"
 DETECTORS = ROOT / "docs" / "detectors.md"
+DATABRICKS = ROOT / "docs" / "databricks-guide.md"
 BENCHMARK = ROOT / "benchmarks" / "results" / "report.md"
 EXAMPLE = ROOT / "examples" / "github-actions" / "pipefault.yml"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -35,7 +38,7 @@ def _load(text: str, tmp_path: Path) -> None:
 
 
 def test_full_configs_load(tmp_path: Path) -> None:
-    blocks = [b for p in (README, SCENARIOS, CONFIGURATION) for b in _yaml_blocks(p)]
+    blocks = [b for p in (README, SCENARIOS, CONFIGURATION, DATABRICKS) for b in _yaml_blocks(p)]
     full = [b for b in blocks if b.startswith("version:")]
     assert full
     for block in full:
@@ -170,3 +173,60 @@ def test_example_workflow_is_pinned_and_read_only() -> None:
     for action in used:
         assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action)
         assert action in _actions(ci)
+
+
+def _spark_table() -> list[tuple[str, str, str]]:
+    """Input type, Spark type and result type, with one row for each input type."""
+    text = CONFIGURATION.read_text(encoding="utf-8")
+    table = text.split("\n### Column types\n")[1].split("\n### ")[0]
+    found = []
+    for row in re.findall(r"^\| `.*$", table, re.M):
+        ours, sparks, back = (re.findall(r"`(\w+)`", cell) for cell in row.strip("| ").split("|"))
+        zone = " with a time zone" if "with a time zone" in row else ""
+        for i, name in enumerate(ours):
+            found.append((name + zone, sparks[i % len(sparks)], back[i % len(back)]))
+    return found
+
+
+@pytest.mark.spark
+def test_the_spark_type_table_is_what_the_engine_does() -> None:
+    pytest.importorskip("pyspark")
+    with_parameters = {
+        "UInt64": pl.UInt64(),  # sent as a decimal
+        "Decimal": pl.Decimal(10, 2),
+        "Enum": pl.Enum(["a"]),
+        "Datetime": pl.Datetime("us"),
+        "Datetime with a time zone": pl.Datetime("us", "Europe/Warsaw"),
+        "List": pl.List(pl.Int64),
+        "Array": pl.Array(pl.Int64, 2),
+        "Struct": pl.Struct({"a": pl.Int64}),
+    }
+    table = _spark_table()
+
+    for name, spark_name, back in table:
+        dtype = with_parameters.get(name) or getattr(pl, name)()
+        sent = spark._spark_type(spark._sendable(dtype), "x")
+        assert (type(sent).__name__, str(spark._from_spark(sent, "x").base_type())) == (
+            spark_name,
+            back,
+        ), name
+    assert {name for name, _, _ in table} == {t.__name__ for t in spark._TYPES} | set(
+        with_parameters
+    )
+
+
+def test_the_spark_versions_in_the_docs_are_the_ones_ci_tests() -> None:
+    jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+    tested = [
+        (row["pyspark"].removesuffix(".*"), row["java"])
+        for row in jobs["spark"]["strategy"]["matrix"]["include"]
+    ]
+    guide = DATABRICKS.read_text(encoding="utf-8")
+    rows = re.findall(r"^\| \d[\w. ]* \| (\S+) \| (\d+) \| `pyspark==(\S+)\.\*` \|$", guide, re.M)
+
+    assert [(version, java) for version, java, _ in rows] == tested
+    assert all(version == installed for version, _, installed in rows)
+    versions = [version for version, _ in tested]
+    sentence = f"ested on Spark {', '.join(versions[:-1])} and {versions[-1]}"
+    for page in (README, CONFIGURATION, ROOT / "CHANGELOG.md"):
+        assert sentence in page.read_text(encoding="utf-8"), page.name

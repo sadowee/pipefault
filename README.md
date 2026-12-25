@@ -15,7 +15,8 @@
   <a href="docs/scenarios.md">Faults</a> ·
   <a href="docs/configuration.md">Checks</a> ·
   <a href="docs/detectors.md">Drift</a> ·
-  <a href="docs/github-actions.md">GitHub Actions</a>
+  <a href="docs/github-actions.md">GitHub Actions</a> ·
+  <a href="docs/databricks-guide.md">Databricks</a>
 </p>
 
 <p align="center">
@@ -42,6 +43,7 @@ It runs on your machine or in CI, and needs no cloud account, service or credent
 | **Reproducible** | The same input, config, seed and versions inject the same faults |
 | **Honest results** | A skipped check is never shown as a pass. With `matches_baseline`, a pass also says when the output changed |
 | **Private by default** | Reports hold counts, column names, your settings and error locations, not your data values |
+| **[Polars and Spark](#spark-and-databricks)** | Your function takes and returns either kind of dataframe |
 | **[Built for CI](docs/github-actions.md)** | Clear exit codes, a report on the GitHub Actions summary page, and a pytest helper |
 
 <details>
@@ -165,6 +167,25 @@ It fails when `pipefault run` would. If the suite checked nothing, the test is s
 
 **In GitHub Actions**, a blocking failure fails the job. Start from the [example workflow](examples/github-actions/pipefault.yml) and its [guide](docs/github-actions.md).
 
+### Spark and Databricks
+
+With `engine: spark`, your function takes and returns a Spark dataframe instead:
+
+```yaml
+pipeline:
+  callable: pipelines.revenue:hardened_revenue
+  input: orders.parquet
+  engine: spark
+```
+
+It runs on a small Spark on your own computer, which needs Java 17 or 21. It is not on PyPI yet, so until 0.2.0 install it from GitHub:
+
+```bash
+pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault"
+```
+
+Try the [Spark example](examples/spark_orders). The [Databricks guide](docs/databricks-guide.md) shows how to move logic out of a notebook to test it, and what a local test cannot prove. pipefault never connects to a workspace, and we have not run the example in one.
+
 ## How it works
 
 ```mermaid
@@ -284,7 +305,7 @@ Paths and imports start from the config file's folder. Each run writes `report.j
 
 ## Project status
 
-Early development: the configuration format may still change. pipefault works with Polars dataframes today, and Spark is planned. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
+Early development: the configuration format may still change. pipefault works with Polars dataframes, and with Spark dataframes from the next release. It is tested on Spark 3.5, 4.0, 4.1 and 4.3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
 
 ## Contributing
 

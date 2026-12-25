@@ -185,8 +185,13 @@ class Assertion(BaseModel, frozen=True, extra="forbid"):
 
 class Engine(Protocol):
     name: str
+    versions: dict[str, str]       # for the report
+    def check_input(self, frame: pl.DataFrame) -> None: ...  # refuses what it cannot pass on
     def to_native(self, frame: pl.DataFrame) -> Any: ...
     def to_polars(self, result: Any) -> pl.DataFrame: ...
+    def problem(self) -> str | None: ...                     # why it can run nothing more
+    def is_breakdown(self, error: BaseException) -> bool: ...  # never a deliberate rejection
+    def close(self) -> None: ...                             # undoes its changes to the process
 ```
 
 The validated config entry *is* the scenario or assertion object. A Pydantic discriminated union on `type` replaces a separate registry.
@@ -245,7 +250,7 @@ When several exit codes apply, the first match in this order wins:
 
 The current NumPy and SciPy releases need Python 3.12, so Python 3.11 users get slightly older versions. Lower bounds must allow that.
 
-This Mac's default Java is 22, which Spark 4.x does not list as supported. Java 21 is also installed, and the Spark tests will use it.
+The Spark tests need Java 17, 21 or 25. CI runs them on the Spark versions of the current Databricks runtimes: 3.5, 4.0, 4.1 and 4.3.
 
 While the repository is private, pull requests run on Linux only. Windows and macOS run before a release, because GitHub bills those minutes at a higher rate.
 
@@ -280,11 +285,13 @@ Each slice is one branch and one pull request: failing test, implementation, who
 - **Tests:** expected values from hand calculation or SciPy; normal, shifted, constant, tiny and null-heavy data; metrics against known confusion matrices; the PSI table in 3.2 reproduced
 - **Accepted when:** one command regenerates every published number from a stated seed, with confidence intervals, and `docs/detectors.md` explains how to compare many columns without a flood of false alarms
 
-### Milestone 4: Spark and Synapse
+### Milestone 4: Spark and Databricks
 
-- **Files:** `engines/spark.py`, `examples/spark_orders/`, `docs/synapse-guide.md`
+The specification says Synapse. The maintainer chose Databricks on 2026-12-25; both run PySpark, and the engine is the same for either.
+
+- **Files:** `engines/spark.py`, `examples/spark_orders/`, `docs/databricks-guide.md`
 - **Tests:** same config and seed give the same verdicts on Polars and Spark; type round trips; lazy user errors attributed to the pipeline; explicit skip without Spark or Java
-- **Accepted when:** tests pass on local Spark, on versions checked at that time against what Synapse currently runs, and the guide states what local testing cannot prove
+- **Accepted when:** tests pass on local Spark, on versions checked at that time against what Databricks currently runs, and the guide states what local testing cannot prove
 
 ### Milestone 5: release
 

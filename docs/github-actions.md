@@ -2,7 +2,7 @@
 
 `pipefault run` works as a CI step: the job fails when the exit code is not 0. In GitHub Actions, the report also appears on the run's summary page. This needs no token or extra permission, because pipefault writes to the file GitHub names in `GITHUB_STEP_SUMMARY`.
 
-See also [configuration](configuration.md) and [scenarios](scenarios.md).
+See also [configuration](configuration.md) and [scenarios](scenarios.md). A Spark pipeline needs [two more steps](databricks-guide.md#3-test-it-in-a-pull-request).
 
 ## Set it up
 

@@ -1,0 +1,27 @@
+version: 1
+
+pipeline:
+  callable: pipelines.revenue:hardened_revenue
+  input: orders.parquet
+  engine: spark
+
+scenarios:
+  # The source sends some orders twice.
+  - type: duplicate_rows
+    fraction: 0.05
+
+  # The source stops filling in some customers.
+  - type: null_spike
+    columns: [customer_id]
+    fraction: 0.15
+
+assertions:
+  - type: not_null
+    columns: [customer_id]
+
+  - type: unique
+    columns: [customer_id]
+
+  # Duplicated orders must not change anyone's revenue.
+  - type: matches_baseline
+    keys: [customer_id]

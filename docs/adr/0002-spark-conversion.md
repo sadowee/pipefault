@@ -38,4 +38,4 @@ Starting Spark took 3.3 s. Every column type we support came back equal, but onl
 
 - **Parquet files.** Fast, but Spark writes timestamps in an old format by default, needs those Hadoop programs on Windows, and leaves data on disk if the run is killed. Not measured.
 - **pandas.** Works in every Spark version, but adds two packages and turns whole numbers with gaps into decimals.
-- **Arrow tables.** The best fit, but public only from Spark 4, and Synapse runs 3.5.
+- **Arrow tables.** The best fit, but public only from Spark 4, and Databricks Runtime 16.4 LTS runs 3.5.
