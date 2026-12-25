@@ -121,3 +121,4 @@ known-first-party = ["benchmarks"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+"examples/spark_orders/databricks_check.py" = ["F821", "S101", "T201"]  # a notebook
