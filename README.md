@@ -178,10 +178,10 @@ pipeline:
   engine: spark
 ```
 
-It runs on a small Spark on your own computer, which needs Java 17 or 21. It is not on PyPI yet, so until 0.2.0 install it from GitHub:
+It runs on a small Spark on your own computer, which needs Java 17 or 21. Install it with:
 
 ```bash
-pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault"
+pip install "pipefault[spark]"
 ```
 
 Try the [Spark example](examples/spark_orders). The [Databricks guide](docs/databricks-guide.md) shows how to move logic out of a notebook to test it, and what a local test cannot prove. pipefault never connects to a workspace, and we have not run the example in one.
@@ -305,7 +305,7 @@ Paths and imports start from the config file's folder. Each run writes `report.j
 
 ## Project status
 
-Early development: the configuration format may still change. pipefault works with Polars dataframes, and with Spark dataframes from the next release. It is tested on Spark 3.5, 4.0, 4.1 and 4.3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
+Early development: the configuration format may still change. pipefault works with Polars and Spark dataframes. It is tested on Spark 3.5, 4.0, 4.1 and 4.3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
 
 ## Contributing
 

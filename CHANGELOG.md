@@ -2,9 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
-## Unreleased
+## 0.2.0 (2026-12-25)
 
-- `engine: spark` tests functions that take and return a Spark dataframe, on your own computer. Install it with `pipefault[spark]`. Tested on Spark 3.5, 4.0, 4.1 and 4.3.
+- `engine: spark` tests functions that take and return a Spark dataframe, on your own computer. Install it with `pipefault[spark]`. Tested on Spark 3.5, 4.0, 4.1 and 4.3. It needs Java, and is untested on Windows.
 - A Spark example, and a guide for Databricks notebooks.
 
 ## 0.1.0 (2026-12-25)

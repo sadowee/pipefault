@@ -11,10 +11,10 @@ A small Spark pipeline, tested on your own computer with made-up orders. It need
 
 ## Run it
 
-You need Python 3.11 or newer and Java 17 or 21. Until pipefault 0.2.0 is released, install it from GitHub:
+You need Python 3.11 or newer and Java 17 or 21. Install pipefault with Spark:
 
 ```bash
-pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault"
+pip install "pipefault[spark]"
 ```
 
 Then, in this folder:
