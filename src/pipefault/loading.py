@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import os
 import sys
 import sysconfig
 from collections.abc import Callable, Iterator
@@ -22,10 +23,20 @@ _CALLABLE = "pipeline.callable"
 _INPUT = "pipeline.input"
 
 
-def load_frame(path: Path, setting: str = _INPUT) -> pl.DataFrame:
+def shown_path(path: Path, base_dir: Path) -> str:
+    """A path without anything above the project, which could reveal a username."""
+    # Before Python 3.13, Path.resolve() raises for a link that leads to itself.
+    resolved = Path(os.path.realpath(path))
+    if resolved.is_relative_to(base_dir):
+        return resolved.relative_to(base_dir).as_posix()
+    return path.name
+
+
+def load_frame(path: Path, base_dir: Path, setting: str = _INPUT) -> pl.DataFrame:
     """Read a dataset. ``setting`` is the one to blame if it cannot be read."""
+    shown = shown_path(path, base_dir)
     if not path.is_file():
-        raise ConfigError(f"{path} does not exist", setting)
+        raise ConfigError(f"{shown} does not exist", setting)
     try:
         match path.suffix.lower():
             case ".parquet":
@@ -34,8 +45,8 @@ def load_frame(path: Path, setting: str = _INPUT) -> pl.DataFrame:
                 # Read every row before choosing types, so a late value cannot change the outcome.
                 return pl.read_csv(path, try_parse_dates=True, infer_schema_length=None)
     except (pl.exceptions.PolarsError, OSError) as error:
-        raise ConfigError(f"cannot read {path} ({type(error).__name__})", setting) from error
-    raise ConfigError(f"{path.name} must be a Parquet or CSV file", setting)
+        raise ConfigError(f"cannot read {shown} ({type(error).__name__})", setting) from error
+    raise ConfigError(f"{shown} must be a Parquet or CSV file", setting)
 
 
 def file_sha256(path: Path) -> str:
@@ -188,8 +199,11 @@ def load_callable(spec: str, base_dir: Path) -> Callable[..., Any]:
     try:
         module = importlib.import_module(module_name)
     except (ImportError, SyntaxError) as error:  # these name code, never data
+        reason = str(error)
+        if isinstance(error, ImportError) and error.path:  # Python quotes the module's full path
+            reason = reason.replace(error.path, shown_path(Path(error.path), base_dir))
         raise ConfigError(
-            f"importing '{module_name}' raised {type(error).__name__}: {error}", _CALLABLE
+            f"importing '{module_name}' raised {type(error).__name__}: {reason}", _CALLABLE
         ) from error
     except KeyboardInterrupt:
         raise

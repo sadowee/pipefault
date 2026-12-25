@@ -1,4 +1,6 @@
 import json
+import sys
+import tempfile
 from pathlib import Path
 
 import polars as pl
@@ -243,3 +245,103 @@ def test_an_ordinary_mistake_does_not_suggest_a_hidden_error(make_project: MakeP
     result = run(make_project(scenarios="  - {type: duplicate_rows, fraction: 7}"))
 
     assert "--include-error-messages" not in result.stderr
+
+
+@pytest.mark.parametrize("setting", ["pipeline.input", "drift.reference"])
+@pytest.mark.parametrize("problem", ["does not exist", "cannot read"])
+@pytest.mark.parametrize("inside", [True, False])
+def test_a_file_that_cannot_be_loaded_is_named_without_its_full_path(
+    make_project: MakeProject,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    problem: str,
+    inside: bool,
+) -> None:
+    project = make_project()
+    folder = project.root / "data" if inside else tmp_path_factory.mktemp("elsewhere")
+    folder.mkdir(exist_ok=True)
+    file, shown = folder / "bad.parquet", "data/bad.parquet" if inside else "bad.parquet"
+    if problem == "cannot read":
+        file.write_bytes(b"not parquet")
+    text = project.config.read_text()
+    if setting == "pipeline.input":
+        text = text.replace("input: orders.parquet", f"input: {file}")
+    else:
+        text += f"\ndrift:\n  reference: {file}\n  checks:\n    - {{type: ks, columns: [amount]}}\n"
+    project.config.write_text(text)
+
+    printed, summary = failure_texts(project.config, monkeypatch, tmp_path_factory)
+
+    said = f"{shown} does not exist" if problem == "does not exist" else f"cannot read {shown} ("
+    assert f"{setting}: {said}" in printed
+    assert shown in summary
+    assert_no_full_path(printed + summary)
+
+
+@pytest.mark.parametrize("problem", ["does not exist", "cannot read", "must contain settings"])
+@pytest.mark.parametrize("inside", [True, False])
+def test_a_bad_config_is_named_without_its_full_path(
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str,
+    inside: bool,
+) -> None:
+    """The working directory stands in for the project, so a mistyped folder still shows."""
+    here = tmp_path_factory.mktemp("here")
+    config = here / "suites" / "bad.yaml"
+    config.parent.mkdir()
+    if problem == "cannot read":
+        config.mkdir()
+    elif problem == "must contain settings":
+        config.write_text("just text")
+    monkeypatch.chdir(here if inside else tmp_path_factory.mktemp("elsewhere"))
+
+    printed, summary = failure_texts(config, monkeypatch, tmp_path_factory)
+
+    shown = "suites/bad.yaml" if inside else "bad.yaml"
+    assert problem in printed
+    assert f" {shown}" in printed.replace("\n", " ")
+    assert shown in summary
+    assert_no_full_path(printed + summary)
+
+
+@pytest.mark.parametrize(
+    ("module", "shown"), [("helper_without_it", "helper_without_it.py"), ("numpy", "__init__.py")]
+)
+def test_a_failed_import_is_explained_without_a_full_path(
+    make_project: MakeProject,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    module: str,
+    shown: str,
+) -> None:
+    project = make_project()
+    (project.root / "helper_without_it.py").write_text("")
+    (project.root / f"{project.module}.py").write_text(f"from {module} import nope\n")
+
+    printed, summary = failure_texts(project.config, monkeypatch, tmp_path_factory)
+
+    assert f"cannot import name 'nope' from '{module}' ({shown})" in printed
+    assert_no_full_path(printed + summary)
+
+
+def failure_texts(
+    config: Path, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
+    """What a run that exits with 2 prints, and what it adds to the GitHub summary."""
+    summary = tmp_path_factory.mktemp("github") / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    result = invoke("run", "--config", str(config))
+
+    assert result.exit_code == 2
+    # The summary escapes Markdown, so take that out to compare paths.
+    return result.output, summary.read_text(encoding="utf-8").replace("\\", "")
+
+
+def assert_no_full_path(text: str) -> None:
+    """Every folder these tests use is below one of these."""
+    for folder in (Path(tempfile.gettempdir()), Path(sys.prefix), Path.home()):
+        assert str(folder) not in text
+        assert str(folder.resolve()) not in text

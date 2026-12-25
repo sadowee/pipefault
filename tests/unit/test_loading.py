@@ -17,8 +17,8 @@ def test_loads_parquet_and_csv(tmp_path: Path) -> None:
     FRAME.write_parquet(tmp_path / "data.parquet")
     FRAME.write_csv(tmp_path / "data.csv")
 
-    assert_frame_equal(load_frame(tmp_path / "data.parquet"), FRAME)
-    assert_frame_equal(load_frame(tmp_path / "data.csv"), FRAME)
+    assert_frame_equal(load_frame(tmp_path / "data.parquet", tmp_path), FRAME)
+    assert_frame_equal(load_frame(tmp_path / "data.csv", tmp_path), FRAME)
 
 
 def test_csv_types_come_from_the_whole_file(tmp_path: Path) -> None:
@@ -26,7 +26,7 @@ def test_csv_types_come_from_the_whole_file(tmp_path: Path) -> None:
     path = tmp_path / "data.csv"
     path.write_text("code\n" + "1\n" * 5000 + "x\n")
 
-    assert load_frame(path)["code"].to_list()[-1] == "x"
+    assert load_frame(path, tmp_path)["code"].to_list()[-1] == "x"
 
 
 @pytest.mark.parametrize(
@@ -39,12 +39,19 @@ def test_unusable_input_is_a_config_error(
     (tmp_path / name).write_bytes(content)
 
     with pytest.raises(ConfigError, match=why):
-        load_frame(tmp_path / name)
+        load_frame(tmp_path / name, tmp_path)
 
 
 def test_missing_input_is_a_config_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="does not exist"):
-        load_frame(tmp_path / "nope.csv")
+        load_frame(tmp_path / "nope.csv", tmp_path)
+
+
+def test_a_link_to_itself_is_a_config_error(tmp_path: Path) -> None:
+    (tmp_path / "loop.csv").symlink_to("loop.csv")
+
+    with pytest.raises(ConfigError, match=r"loop\.csv does not exist"):
+        load_frame(tmp_path / "loop.csv", tmp_path)
 
 
 def test_loads_a_callable_from_the_project(tmp_path: Path) -> None:
