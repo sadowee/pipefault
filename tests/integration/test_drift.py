@@ -276,9 +276,15 @@ def test_reports_show_the_numbers_and_what_was_noticed(make_project: MakeProject
     assert "400 and 400 rows" in message
     assert f"passed  ks(amount): {message}" in console
     assert f"- passed: ks(amount): {message}" in markdown
-    assert "Drift checks: noticed by ks(amount)" in console
-    assert "Drift checks: not noticed by ks(amount)" in console
-    assert "Drift checks: no answer from ks(amount)" in console
+    lines = console.splitlines()
+    for scenario, words in (
+        ("numeric_shift", "noticed by"),
+        ("shuffle_rows", "not noticed by"),
+        ("drop_column", "no answer from"),
+    ):
+        start = next(i for i, line in enumerate(lines) if f"  {scenario}: " in line)
+        seen = next(line for line in lines[start:] if "Drift checks: " in line)
+        assert seen == f"      Drift checks: {words} ks(amount)"
     assert "| numeric_shift | ks(amount) |  |  |" in markdown
     assert "| shuffle_rows |  | ks(amount) |  |" in markdown
     assert "| drop_column |  |  | ks(amount) |" in markdown
