@@ -7,12 +7,14 @@ from typing import Any, get_args
 import pytest
 import yaml
 
-from pipefault.config import AnyAssertion, AnyScenario, load_config
+from pipefault.config import AnyAssertion, AnyDriftCheck, AnyScenario, load_config
 
 ROOT = Path(__file__).parents[2]
 SCENARIOS = ROOT / "docs" / "scenarios.md"
 README = ROOT / "README.md"
 CONFIGURATION = ROOT / "docs" / "configuration.md"
+DETECTORS = ROOT / "docs" / "detectors.md"
+BENCHMARK = ROOT / "benchmarks" / "results" / "report.md"
 EXAMPLE = ROOT / "examples" / "github-actions" / "pipefault.yml"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 
@@ -41,7 +43,8 @@ def test_full_configs_load(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("page", "union"), [(SCENARIOS, AnyScenario), (CONFIGURATION, AnyAssertion)]
+    ("page", "union"),
+    [(SCENARIOS, AnyScenario), (CONFIGURATION, AnyAssertion), (DETECTORS, AnyDriftCheck)],
 )
 def test_every_type_has_a_heading_and_no_other_does(page: Path, union: Any) -> None:
     headings = re.findall(r"^## `(\w+)`$", page.read_text(encoding="utf-8"), re.M)
@@ -50,12 +53,14 @@ def test_every_type_has_a_heading_and_no_other_does(page: Path, union: Any) -> N
 
 def test_the_readme_names_every_type() -> None:
     text = README.read_text(encoding="utf-8")
-    table = text[text.index("## What works today") : text.index("## Limits and safety")]
-    assert set(re.findall(r"`(\w+)`", table)) == _types(AnyScenario) | _types(AnyAssertion)
+    table = text[text.index("## What works today") : text.index("## Has the input changed?")]
+    assert set(re.findall(r"`(\w+)`", table)) == (
+        _types(AnyScenario) | _types(AnyAssertion) | _types(AnyDriftCheck)
+    )
 
 
 def _wrap(section: str, entries: list[dict[str, Any]]) -> str:
-    """A full config around ``entries``, which are the scenarios or the assertions."""
+    """A full config around ``entries``, which belong in ``section``."""
     placeholder = {"type": "duplicate_rows", "id": "placeholder", "fraction": 0.1}
     checks: list[dict[str, Any]] = [{"type": "row_count", "min": 1}]
     config: dict[str, Any] = {
@@ -64,6 +69,9 @@ def _wrap(section: str, entries: list[dict[str, Any]]) -> str:
     }
     if section == "scenarios":
         config |= {"scenarios": entries, "assertions": checks}
+    elif section == "drift":
+        drift = {"reference": "data/reference.parquet", "checks": entries}
+        config |= {"scenarios": [placeholder], "assertions": checks, "drift": drift}
     else:
         # An entry may name scenarios by id, so give each name a scenario.
         named = {
@@ -76,7 +84,11 @@ def _wrap(section: str, entries: list[dict[str, Any]]) -> str:
 
 @pytest.mark.parametrize(
     ("page", "section", "union"),
-    [(SCENARIOS, "scenarios", AnyScenario), (CONFIGURATION, "assertions", AnyAssertion)],
+    [
+        (SCENARIOS, "scenarios", AnyScenario),
+        (CONFIGURATION, "assertions", AnyAssertion),
+        (DETECTORS, "drift", AnyDriftCheck),
+    ],
 )
 def test_every_type_has_a_valid_example(
     page: Path, section: str, union: Any, tmp_path: Path
@@ -91,6 +103,54 @@ def test_every_type_has_a_valid_example(
         _load(_wrap(section, entries), tmp_path)
         found |= {e["type"] for e in entries}
     assert found == _types(union)
+
+
+def _benchmark_blocks(page: Path) -> dict[str, str]:
+    found = re.findall(
+        r"^<!-- benchmark: (.+?) -->\n(.*?)^<!-- end benchmark: \1 -->$",
+        page.read_text(encoding="utf-8"),
+        re.M | re.S,
+    )
+    return dict(found)
+
+
+@pytest.mark.parametrize(("page", "names"), [(README, 1), (DETECTORS, 3)])
+def test_benchmark_tables_are_copies_of_the_generated_report(page: Path, names: int) -> None:
+    blocks, generated = _benchmark_blocks(page), _benchmark_blocks(BENCHMARK)
+
+    assert len(blocks) == names
+    for name, table in blocks.items():
+        assert table == generated[name]
+
+
+@pytest.mark.parametrize("page", [README, DETECTORS])
+def test_measured_rates_appear_only_in_benchmark_tables(page: Path) -> None:
+    """Prose may give a setting or simple arithmetic, never a result."""
+    text = re.sub(
+        r"^<!-- benchmark: (.+?) -->.*?^<!-- end benchmark: \1 -->$",
+        "",
+        page.read_text(encoding="utf-8"),
+        flags=re.M | re.S,
+    ).replace("95% intervals", "")
+    assert set(re.findall(r"\d+(?:\.\d+)?%", text)) <= {"1%", "5%", "40%"}
+
+
+@pytest.mark.parametrize("page", [README, DETECTORS])
+def test_drift_sections_load(page: Path, tmp_path: Path) -> None:
+    sections = [b for b in _yaml_blocks(page) if b.startswith("drift:")]
+    assert sections
+    for section in sections:
+        _load(_wrap("scenarios", [{"type": "empty_batch"}]) + section, tmp_path)
+
+
+def test_the_guide_gives_the_real_defaults() -> None:
+    text = DETECTORS.read_text(encoding="utf-8")
+    for cls in get_args(get_args(AnyDriftCheck)[0]):
+        name = get_args(cls.model_fields["type"].annotation)[0]
+        part = text.split(f"\n## `{name}`\n")[1].split("\n## ")[0]
+        shown = dict(re.findall(r"^\| `(\w+)` \| (\S+) \|", part, re.M))
+        own = set(cls.model_fields) - {"type", "columns", "alpha", "blocking"}
+        assert shown == {field: f"{cls.model_fields[field].default:g}" for field in own}
 
 
 def _actions(workflow: dict[Any, Any]) -> list[str]:

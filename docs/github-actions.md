@@ -20,7 +20,7 @@ The workflow runs on pull requests and on pushes to `main`. It asks only for `co
 | Exit code | Job | Meaning |
 |---|---|---|
 | 0 | passes | No blocking failure. Warnings and skipped checks pass too, and so does a run where nothing was checked |
-| 1 | fails | A blocking check failed, or your pipeline crashed, under a fault |
+| 1 | fails | A blocking check failed, or your pipeline crashed, under a fault. Or a blocking drift check found drift |
 | 2 | fails | Configuration error |
 | 3 | fails | The pipeline fails on clean input |
 | 4 | fails | pipefault or its environment failed |

@@ -54,7 +54,9 @@ The usual rule, PSI above 0.20 means drift, breaks on small samples. This simula
 
 The last column treats `PSI / (1/n + 1/m)` as chi-square with `bins - 1` degrees of freedom. It is a large-sample approximation, and roughest where bins are sparse. The detector reports this estimated false-alarm rate beside every PSI result and warns when it exceeds 1%.
 
-These figures come from an exploratory script (seed 0). Milestone 3 must reproduce them in the committed benchmark before they appear in the README.
+These figures come from an exploratory script (seed 0). The committed [benchmark](../../../benchmarks/results/report.md) has reproduced each of them within two standard errors, and is the only source for published numbers.
+
+**Decided in Milestone 3:** a PSI above the threshold that chance could explain is "not enough data" and shown as skipped. It is neither drift nor a pass.
 
 ### 3.3 Things removed or postponed
 
@@ -121,7 +123,7 @@ assertions:
     scenarios: [duplicate_rows]    # which faults this check applies to
 ```
 
-Unknown keys, unknown scenario ids and scenarios with no applicable check are errors. Every error names the exact path, for example `scenarios[1].fraction`. A `drift` section arrives in Milestone 3.
+Unknown keys, unknown scenario ids and scenarios with no applicable check are errors. Every error names the exact path, for example `scenarios[1].fraction`. The `drift` section is described in [`docs/detectors.md`](../../detectors.md).
 
 Every assertion also accepts `blocking` (default `true`) and either `scenarios` or `exclude_scenarios`. By default an assertion applies to every scenario. `matches_baseline` is the exception: it defaults to `duplicate_rows` and `shuffle_rows`, the faults a correct pipeline should absorb completely.
 
@@ -204,7 +206,7 @@ When several exit codes apply, the first match in this order wins:
 | 2 | Invalid configuration or command usage, including a callable that cannot be imported or a scenario column missing from the input. Checked before anything runs |
 | 3 | Baseline invalid: the pipeline raises, or fails a blocking check, on clean input |
 | 4 | Harness or environment error |
-| 1 | A blocking check failed, the pipeline crashed, or it returned something other than a dataframe, under a fault |
+| 1 | A blocking check failed, the pipeline crashed, or it returned something other than a dataframe, under a fault. Or a blocking drift check found drift in the clean input |
 | 0 | None of the above. Warnings and skips are allowed and always shown |
 
 - The baseline is checked against every assertion, whatever scenarios it is limited to. If the baseline is invalid, the faults do not run and are listed as not run.

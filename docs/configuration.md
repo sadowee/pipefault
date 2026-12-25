@@ -1,6 +1,6 @@
 # Configuration and checks
 
-pipefault reads one YAML file, `pipefault.yaml` by default. `pipefault init` writes a starter one, and never overwrites a file. See also [scenarios](scenarios.md) and [GitHub Actions](github-actions.md).
+pipefault reads one YAML file, `pipefault.yaml` by default. `pipefault init` writes a starter one, and never overwrites a file. See also [scenarios](scenarios.md), [drift checks](detectors.md) and [GitHub Actions](github-actions.md).
 
 ## A full example
 
@@ -74,6 +74,7 @@ Run it with `pipefault run`, or `pipefault run -c path/to/file.yaml`.
 | `run` | see below | Seed and report folder |
 | `scenarios` | required, at least one | The [faults](scenarios.md) |
 | `assertions` | none | The checks |
+| `drift` | none | [Drift checks](detectors.md): has the input changed since a period you trust? |
 
 Unknown settings, repeated keys and unknown ids are errors. Errors name the exact place, such as `scenarios[1].fraction`.
 
@@ -98,7 +99,7 @@ The function runs in the pipefault process with your permissions, so only use co
 
 ## Paths and imports
 
-Relative paths (`input`, `output_dir`) start from the config file's folder, not from where you run the command. That folder is also put first on the Python import path, so `pipelines.orders` means `pipelines/orders.py` beside the config. Your own dependencies must be installed in the same environment. A module named like one in Python's standard library may not be used, so give it another name.
+Relative paths (`input`, `output_dir`, `drift.reference`) start from the config file's folder, not from where you run the command. That folder is also put first on the Python import path, so `pipelines.orders` means `pipelines/orders.py` beside the config. Your own dependencies must be installed in the same environment. A module named like one in Python's standard library may not be used, so give it another name.
 
 ## Quoting text
 
@@ -267,7 +268,7 @@ Fails on a missing column, a wrong type, or an extra column, and reports them to
 | Code | Meaning |
 |---|---|
 | 0 | No blocking failure. Warnings, skips, and a run where nothing was checked also give 0 |
-| 1 | A blocking check failed, or your function raised or returned a non-dataframe, under a fault |
+| 1 | A blocking check failed, or your function raised or returned a non-dataframe, under a fault. Or a blocking drift check found drift in the clean input |
 | 2 | The configuration or the command is wrong, including a function that cannot be imported and a fault that cannot be injected. Found before your function runs |
 | 3 | The pipeline fails on clean input, so no faults ran |
 | 4 | pipefault or its environment failed, so the run proves nothing |
@@ -290,8 +291,8 @@ def test_orders_contract():
 |---|---|
 | Passed | Passes, and `check_suite` returns the report |
 | Blocking failure, invalid baseline, configuration error or harness error (exit 1 to 4) | Fails, with the console report or error as the message |
-| Nothing was checked | Is skipped |
-| A warning, or a skipped check in an otherwise passing suite | Passes with a `PipefaultWarning` |
+| Every scenario was skipped, so nothing was checked | Is skipped, also if there were warnings |
+| A warning, a skipped check, or a drift check that could not run on a faulted input, in an otherwise passing suite | Passes with a `PipefaultWarning` |
 
 It writes no report files and no GitHub summary. pytest must be installed. If your pytest settings turn warnings into errors, a `PipefaultWarning` fails the test. To allow it, add `ignore::pipefault.testing.PipefaultWarning` to `filterwarnings`.
 
