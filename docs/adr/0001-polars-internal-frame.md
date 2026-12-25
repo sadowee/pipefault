@@ -1,6 +1,6 @@
 # ADR 0001: One internal dataframe, converted at the engine boundary
 
-- Status: Accepted
+- Status: Accepted. [ADR 0002](0002-spark-conversion.md) replaces the use of Parquet files for Spark
 - Date: 2026-12-24
 
 ## Context
