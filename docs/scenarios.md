@@ -212,17 +212,24 @@ Numbers that drift, for example after a unit or price change.
 | `column` | required | A number column |
 | `shift_std` | 0 | Any finite number, in standard deviations of the column. May be negative |
 | `scale` | 1 | 0 or more, finite. Spread around the mean |
+| `multiply_by` | none | Any finite number except 1. Cannot be combined with the other two |
 
-At least one of `shift_std` and `scale` must differ from its default.
+Set `multiply_by`, or change `shift_std`, `scale` or both. For a change of unit, use `multiply_by`: `scale: 1000` spreads values around their mean, which makes many of them negative.
 
-- **Changes:** each finite value `x` becomes `x + (x - mean) * (scale - 1) + shift_std * std`, where `std` is the sample standard deviation. `scale: 0` sets every value to the mean.
+- **Changes:** each finite value `x` becomes `x + (x - mean) * (scale - 1) + shift_std * std`, where `std` is the sample standard deviation. `scale: 0` sets every value to the mean. With `multiply_by`, each finite value is multiplied by it instead.
 - **Does not change:** nulls, NaN, infinity, other columns or the number of rows. See [numeric faults](#numeric-faults) for types.
-- **Configuration error:** the column is missing or not numbers, has fewer than two finite values, or they are all the same. Also a result that does not fit the type, or a change so small that rounding undoes it for every value.
+- **Configuration error:** the column is missing or not numbers. Without `multiply_by`, also a column with fewer than two finite values, or where they are all the same. Also a result that does not fit the type, or settings that change no value, such as a change so small that rounding undoes it.
 
 ```yaml
 - type: numeric_shift
   column: amount
   shift_std: 2.0
+
+# Kilowatt-hours that arrive as watt-hours
+- type: numeric_shift
+  id: wrong-unit
+  column: amount
+  multiply_by: 1000
 ```
 
 ## `category_shift`

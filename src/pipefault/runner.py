@@ -148,7 +148,7 @@ def _check_scenarios_fit(config: Config, frame: pl.DataFrame) -> None:
         try:
             scenario.check_input(frame)
         except ConfigError as error:
-            raise ConfigError(error.message, f"scenarios[{i}]") from error
+            raise ConfigError(error.message, f"scenarios[{i}]") from error.__cause__
 
 
 def _run_baseline(
@@ -266,12 +266,32 @@ def _run_scenario(
         for assertion in config.assertions
         if assertion.applies_to(scenario)
     ]
-    return ScenarioResult(
-        **facts,
-        status=_worst(check.status for check in checks),
-        reason=_count_checks(checks),
-        assertions=checks,
-    )
+    status, reason = _worst(check.status for check in checks), _count_checks(checks)
+    if status not in (Status.FAILED, Status.ERROR):
+        reason += _unchecked_change(config.assertions, checks, output, clean_output)
+    return ScenarioResult(**facts, status=status, reason=reason, assertions=checks)
+
+
+def _unchecked_change(
+    assertions: Iterable[Assertion],
+    checks: Iterable[AssertionResult],
+    output: pl.DataFrame,
+    clean_output: pl.DataFrame,
+) -> str:
+    """Say how the output differs from the clean one, if no check compared them.
+
+    Needs a ``matches_baseline`` in the suite: it knows the keys, and its second clean run
+    has shown that a difference comes from the fault.
+    """
+    compare = next((a for a in assertions if isinstance(a, MatchesBaseline)), None)
+    if compare is None or any(check.type == compare.type for check in checks):
+        return ""
+    result = _check(compare, output, clean_output)
+    if result.status is Status.ERROR:
+        return "; the output could not be compared with the clean run"
+    if result.status in (Status.FAILED, Status.WARNING):
+        return f"; the output differs from the clean run: {result.message}"
+    return ""
 
 
 def _is_rejection(error: BaseException, wanted: str | None) -> bool:

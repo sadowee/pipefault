@@ -120,6 +120,19 @@ These are configuration errors: an unknown id, a scenario with `expect: contract
 
 A missing column makes a check fail, not error. A crash in your function under a fault fails the scenario, whatever `blocking` says.
 
+### Passing with changed output
+
+A scenario can pass every check while its output is different, for example when a gap in the data is filled with a wrong value. If the suite has a `matches_baseline` check that does not cover the scenario, the report compares the output anyway and adds what it found to the reason: `7 checks: 7 passed; the output differs from the clean run: values differ in cost (157 rows)`. This is information only and never changes a result or the exit code. Without a `matches_baseline` check there is no such comparison.
+
+Many faults are meant to change the output. To limit how much, add a second `matches_baseline` with a tolerance:
+
+```yaml
+- type: matches_baseline
+  keys: [order_id]
+  scenarios: [null_spike]
+  relative_tolerance: 0.1
+```
+
 ### Skipped checks
 
 A check on values that finds nothing to check is `skipped`, never `passed`. Reports show it. A scenario where every check was skipped is itself skipped. Skips do not fail the run, so to forbid empty output, add `row_count` with `min: 1`.

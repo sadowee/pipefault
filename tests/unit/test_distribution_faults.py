@@ -84,6 +84,53 @@ def test_whole_numbers_are_rounded_to_nearest() -> None:
     assert shift(pl.Series([10, 20, 30]), shift_std=0.26).frame["v"].to_list() == [13, 23, 33]
 
 
+@pytest.mark.parametrize(
+    ("values", "factor", "expected", "changed"),
+    [
+        (pl.Series([1.5, None, 0.0, 2.0]), 1000, [1500.0, None, 0.0, 2000.0], 2),
+        (pl.Series([5, 5, 5]), 2, [10, 10, 10], 3),  # needs no spread, unlike shift and scale
+        (pl.Series([7]), -1, [-7], 1),
+        (pl.Series([1.5, 2.0]), 0, [0.0, 0.0], 2),
+        (pl.Series(["1.25"]).cast(pl.Decimal(10, 2)), 100, [Decimal("125.00")], 1),
+    ],
+    ids=["unit", "constant", "sign", "zero", "decimal"],
+)
+def test_multiply_by(
+    values: pl.Series, factor: float, expected: list[object], changed: int
+) -> None:
+    injection = shift(values, multiply_by=factor)
+
+    assert injection.frame["v"].to_list() == expected
+    assert injection.frame["v"].dtype == values.dtype
+    assert injection.rows_affected == changed
+    assert injection.summary == (
+        f"Changed {changed} values in column 'v' (multiplied by {float(factor)})"
+    )
+
+
+def test_multiply_by_leaves_values_that_are_not_finite() -> None:
+    nan, inf = float("nan"), float("inf")
+
+    injection = shift(pl.Series([nan, inf, 2.0]), multiply_by=-10)
+
+    assert_frame_equal(injection.frame, pl.DataFrame({"v": [nan, inf, -20.0]}))
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"multiply_by": 1}, "to change the column"),
+        ({"multiply_by": float("inf")}, "finite number"),
+        ({"multiply_by": True}, "valid number"),
+        ({"multiply_by": 10, "shift_std": 1}, "on its own"),
+        ({"multiply_by": 10, "scale": 2}, "on its own"),
+    ],
+)
+def test_multiply_by_is_validated(settings: dict[str, float], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        NumericShift(column="v", **settings)
+
+
 def test_values_that_do_not_move_are_exact() -> None:
     # Float64 holds only every 256th whole number up here.
     top = 2**60
@@ -128,6 +175,9 @@ def test_values_that_round_back_do_not_count() -> None:
             "does not fit",
         ),
         (pl.Series([1, 2, 3]), {"shift_std": 0.1}, "no value"),
+        (pl.Series([0, 0]), {"multiply_by": 10}, "no value"),
+        (pl.Series([None, float("nan")]), {"multiply_by": 10}, "no value"),
+        (pl.Series([1, 100], dtype=pl.UInt8), {"multiply_by": 3}, "does not fit"),
     ],
     ids=[
         "text",
@@ -144,6 +194,9 @@ def test_values_that_round_back_do_not_count() -> None:
         "decimal",
         "decimal_rounded",
         "too_small",
+        "multiply_zeros",
+        "multiply_none_finite",
+        "multiply_above_255",
     ],
 )
 def test_numeric_shift_rejects_input_it_cannot_change(

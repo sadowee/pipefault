@@ -128,6 +128,29 @@ def test_reports_every_mistake_at_once(tmp_path: Path) -> None:
     assert "scenarios[1].fraction" in str(caught.value)
 
 
+@pytest.mark.parametrize("fault", ["{type: duplicate_row}", "{type: duplicate_rows, fraction: 5}"])
+def test_one_mistake_gives_one_error(tmp_path: Path, fault: str) -> None:
+    text = f"""
+version: 1
+pipeline: {{callable: "a:b", input: a.csv}}
+scenarios: [{fault}]
+"""
+    with pytest.raises(ConfigError) as caught:
+        load_config(write(tmp_path, text))
+
+    assert (caught.value.path or "").startswith("scenarios[0]")
+    assert "\n" not in str(caught.value)
+
+
+def test_at_least_one_scenario_is_needed(tmp_path: Path) -> None:
+    text = 'version: 1\npipeline: {callable: "a:b", input: a.csv}\nscenarios: []\n'
+
+    with pytest.raises(ConfigError, match="at least one scenario") as caught:
+        load_config(write(tmp_path, text))
+
+    assert caught.value.path == "scenarios"
+
+
 def test_a_scenario_that_nothing_checks_is_an_error(tmp_path: Path) -> None:
     text = VALID.replace(
         "  - type: not_null\n    columns: [customer_id]\n",
