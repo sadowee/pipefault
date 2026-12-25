@@ -2,7 +2,9 @@
 
 pipefault can test the logic of a Databricks notebook on your own computer or in a pull request, once that logic is in a function. It never connects to a workspace, and needs no Databricks account.
 
-**We have not run this on a real Databricks workspace.** What we test is ordinary Spark, in the versions below. What this guide says about Databricks comes from its documentation, read on 2026-12-25.
+**What we have run in Databricks:** the example's [check notebook](../examples/spark_orders/databricks_check.py), once, on 2026-12-25, on the serverless compute of the Free Edition with Spark 4.2.0. The notebook found the module beside it, and both functions gave the right results. You can [run it yourself](../examples/spark_orders/README.md#check-it-in-databricks).
+
+We have not tried a regular cluster, or tables that already existed. What we test on every change is ordinary Spark, in the versions below. The rest of what this guide says about Databricks comes from its documentation, read on 2026-12-25.
 
 The code here is the [Spark example](../examples/spark_orders), which you can run as it is.
 
