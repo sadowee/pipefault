@@ -25,7 +25,7 @@ jobs:
             pins: ""
           # The oldest of everything: keep these equal to the lower bounds in pyproject.toml.
           - python-version: "3.11"
-            pins: numpy==2.0.* polars==1.30.* pydantic==2.10.* pyyaml==6.0.2 typer==0.26.*
+            pins: numpy==2.0.* polars==1.30.* pydantic==2.10.* pyyaml==6.0.2 scipy==1.13.* typer==0.26.*
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
