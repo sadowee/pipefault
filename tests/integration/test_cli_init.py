@@ -23,7 +23,7 @@ def test_creates_a_config_that_loads_and_says_what_to_edit() -> None:
     assert result.exit_code == 0
     config = load_config(Path("pipefault.yaml")).config
     assert config.pipeline.callable in result.stdout
-    assert str(config.pipeline.input) in result.stdout
+    assert config.pipeline.input.as_posix() in result.stdout
     assert [path.name for path in Path().iterdir()] == ["pipefault.yaml"]
 
 

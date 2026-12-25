@@ -1,6 +1,7 @@
 """Drift checks compare the input with a reference (design section 3.1, item 5)."""
 
 import json
+import sys
 from typing import Any
 
 import numpy as np
@@ -173,7 +174,7 @@ def test_a_crash_in_a_detector_is_an_error(
 
 
 def test_a_reference_that_changes_during_the_run_is_an_error(make_project: MakeProject) -> None:
-    path = "__file__.rpartition('/')[0] + '/reference.parquet'"
+    path = "__import__('pathlib').Path(__file__).with_name('reference.parquet')"
     report = run(drift_project(make_project, f"pl.DataFrame().write_parquet({path})\nreturn df"))
 
     assert report.exit_code == 4
@@ -421,10 +422,11 @@ def test_names_and_paths_are_safe_to_show(make_project: MakeProject) -> None:
         reference=REFERENCE.rename({"amount": column}),
         frame=SAME.rename({"amount": column}),
     )
-    outside = project.root.parent / f"{project.root.name}<b>.parquet"
+    tag = "" if sys.platform == "win32" else "<b>"  # Windows forbids these in file names
+    outside = project.root.parent / f"{project.root.name}{tag}.parquet"
     (project.root / "reference.parquet").rename(outside)
     text = project.config.read_text()
-    project.config.write_text(text.replace("reference.parquet", str(outside)))
+    project.config.write_text(text.replace("reference.parquet", outside.as_posix()))
 
     report = run(project)
 

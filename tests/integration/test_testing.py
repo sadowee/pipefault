@@ -53,7 +53,7 @@ def test_a_passing_suite_passes_and_returns_the_report(make_project: MakeProject
 def test_every_other_exit_code_fails_the_test(
     make_project: MakeProject, transform: str, options: dict[str, str], code: int, message: str
 ) -> None:
-    path = "__file__.rpartition('/')[0] + '/orders.parquet'"
+    path = "__import__('pathlib').Path(__file__).with_name('orders.parquet')"
     project = make_project(transform.replace("DATA", path), **options)
 
     with pytest.raises(pytest.fail.Exception, match=message) as caught:

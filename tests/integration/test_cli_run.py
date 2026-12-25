@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -37,6 +39,25 @@ def test_success_exits_0_and_writes_both_reports(make_project: MakeProject) -> N
     assert json.loads(reports(project)[0].read_text())["status"] == "passed"
     assert reports(project)[1].parent.name in result.stdout
     assert project.data.read_bytes() == before
+
+
+def test_a_name_the_console_cannot_show_does_not_change_the_result(
+    make_project: MakeProject,
+) -> None:
+    project = make_project(
+        assertions='\n  - {type: unique, columns: ["z\\u0142"]}\n',
+        frame=pl.DataFrame({"z\u0142": range(20)}),
+    )
+
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "pipefault", "run", "--config", str(project.config)],
+        capture_output=True,
+        check=False,
+        env=os.environ | {"PYTHONIOENCODING": "cp1252"},  # usual for redirected Windows output
+    )
+
+    assert (result.returncode, result.stderr) == (1, b"")
+    assert b"unique(z\\u0142)" in result.stdout
 
 
 def test_a_blocking_failure_exits_1(make_project: MakeProject) -> None:

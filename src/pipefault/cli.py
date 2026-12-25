@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+from io import TextIOWrapper
 from pathlib import Path
 from typing import Annotated
 
@@ -40,7 +42,7 @@ def _print_version(requested: bool) -> None:
 
 @app.callback()
 def main(
-    version: Annotated[
+    version: Annotated[  # noqa: ARG001 - handled by its callback
         bool,
         typer.Option(
             "--version", callback=_print_version, is_eager=True, help="Print the version and exit."
@@ -48,6 +50,10 @@ def main(
     ] = False,
 ) -> None:
     """Inject reproducible data faults into a pipeline and check its data contracts."""
+    # A name the console cannot show must not turn a result into an error.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
 
 
 @app.command()
@@ -85,6 +91,8 @@ def init(
 ) -> None:
     """Create a starter config. Never overwrites a file."""
     try:
+        if config.is_symlink():  # Windows would follow a link to nowhere and create its target
+            raise FileExistsError
         with config.open("x", encoding="utf-8", newline="\n") as file:
             file.write(STARTER_CONFIG)
     except FileExistsError as error:

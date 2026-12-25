@@ -1,0 +1,39 @@
+# Contributing
+
+Bug reports and pull requests are welcome. For a new feature, please open an issue first, so we can agree on it before you spend time on it.
+
+Use synthetic data only, in issues, tests and examples. Never include real customer or company data.
+
+## Set up
+
+You need Python 3.11 or newer and pip 25.1 or newer.
+
+```bash
+git clone https://github.com/sadowee/pipefault.git
+cd pipefault
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -e . --group dev
+```
+
+On Windows, activate with `.venv\Scripts\activate` instead.
+
+## Before you open a pull request
+
+Add a test that fails without your change. Then run what CI runs:
+
+```bash
+ruff check . && ruff format --check . && mypy && pytest
+```
+
+Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org): `feat:`, `fix:`, `docs:`, `test:` or `chore:`.
+
+The [design](docs/superpowers/specs/2026-12-24-foundation-design.md) explains how the parts fit together. Two rules matter most: a failure, skip or error is never reported as a pass, and the user's input file is never modified.
+
+## Releasing
+
+For maintainers:
+
+1. Set `__version__` in `src/pipefault/__init__.py`, add the version to `CHANGELOG.md`, and merge that.
+2. Publish a GitHub release from `main` with the tag `v` plus the version, such as `v0.1.0`. This uploads the package to PyPI.
