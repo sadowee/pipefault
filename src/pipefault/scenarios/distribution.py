@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 import polars as pl
@@ -104,7 +104,7 @@ class CategoryShift(Scenario):
             summary=f"Replaced {count} values in column '{self.column}' with another value",
         )
 
-    def _plan(self, frame: pl.DataFrame) -> tuple[pl.Series, object, np.ndarray]:
+    def _plan(self, frame: pl.DataFrame) -> tuple[pl.Series, object, np.ndarray[Any, Any]]:
         """Return the column to edit, the new value, and the rows that may get it."""
         require_rows(frame)
         require_columns(frame, (self.column,))
