@@ -220,6 +220,7 @@ def test_the_spark_versions_in_the_docs_are_the_ones_ci_tests() -> None:
     tested = [
         (row["pyspark"].removesuffix(".*"), row["java"])
         for row in jobs["spark"]["strategy"]["matrix"]["include"]
+        if "os" not in row  # the others repeat a version on another system
     ]
     guide = DATABRICKS.read_text(encoding="utf-8")
     rows = re.findall(r"^\| [^|]+ \| (\S+) \| (\d+) \| `pyspark==(\S+)\.\*` \|$", guide, re.M)
