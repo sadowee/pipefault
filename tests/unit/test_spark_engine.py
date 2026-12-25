@@ -15,7 +15,7 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from pipefault.engines.spark import SparkEngine, _breaks_down
+from pipefault.engines.spark import SparkEngine, _breaks_down, _plain
 from pipefault.errors import BadReturnError, ConfigError
 
 spark = pytest.mark.spark
@@ -441,6 +441,17 @@ def test_no_data_on_either_stream_from_an_error_spark_logs() -> None:
 )  # fmt: skip
 def test_which_error_texts_are_breakdowns(text: str, python_worker: bool, breakdown: bool) -> None:
     assert _breaks_down(text, python_worker) is breakdown
+
+
+@spark
+@pytest.mark.usefixtures("spark_engine")
+def test_binary_values_as_spark_35_gives_them() -> None:
+    """Spark 4 gives bytes, and 3.5 a bytearray, which Polars does not take."""
+    from pyspark.sql.types import ArrayType, BinaryType
+
+    values = _plain([bytearray(b"\x00\xff"), None], ArrayType(BinaryType()))
+
+    assert pl.Series([values], dtype=pl.List(pl.Binary)).to_list() == [[b"\x00\xff", None]]
 
 
 def test_an_error_that_is_not_sparks_is_not_a_breakdown() -> None:

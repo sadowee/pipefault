@@ -346,11 +346,13 @@ def _without_zone(spark_type: Any) -> Any:
 
 
 def _plain(value: Any, spark_type: Any) -> Any:
-    """Spark gives a struct as a ``Row``, which Polars would read by position."""
+    """A value from Spark as Polars takes it. Polars would read a ``Row`` by position."""
     from pyspark.sql import types
 
     if value is None:
         return None
+    if isinstance(spark_type, types.BinaryType):
+        return bytes(value)  # Spark 3.5 gives a bytearray
     if isinstance(spark_type, types.ArrayType):
         return [_plain(item, spark_type.elementType) for item in value]
     if isinstance(spark_type, types.StructType):
