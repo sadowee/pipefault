@@ -250,7 +250,7 @@ When several exit codes apply, the first match in this order wins:
 
 The current NumPy and SciPy releases need Python 3.12, so Python 3.11 users get slightly older versions. Lower bounds must allow that.
 
-The Spark tests need Java 17, 21 or 25. CI runs them on the Spark versions of the current Databricks runtimes: 3.5, 4.0, 4.1 and 4.3.
+The Spark tests need Java 17, 21 or 25. CI runs them on the Spark versions of the current Databricks runtimes: 3.5, 4.0, 4.1, 4.2 and 4.3.
 
 While the repository is private, pull requests run on Linux only. Windows and macOS run before a release, because GitHub bills those minutes at a higher rate.
 

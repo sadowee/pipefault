@@ -70,6 +70,10 @@ jobs:
           - python-version: "3.12"
             pyspark: "4.1.*"
             java: "21"
+          # As serverless compute.
+          - python-version: "3.12"
+            pyspark: "4.2.*"
+            java: "17"
           # The newest, as in 19.
           - python-version: "3.14"
             pyspark: "4.3.*"
