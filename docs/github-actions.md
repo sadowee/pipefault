@@ -6,8 +6,6 @@ See also [configuration](configuration.md) and [scenarios](scenarios.md).
 
 ## Set it up
 
-**pipefault is not on PyPI yet.** The example's `python -m pip install pipefault` line will not work until the first release.
-
 1. Copy [the example workflow](../examples/github-actions/pipefault.yml) to `.github/workflows/pipefault.yml`.
 2. Put `pipefault.yaml` in the repository root, with your pipeline and test data. Use synthetic data: do not commit real data.
 3. Add a step that installs what your pipeline imports, where the comment says.

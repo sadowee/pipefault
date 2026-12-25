@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/sadowee/pipefault/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sadowee/pipefault/ci.yml?branch=main&label=CI" alt="CI status"></a>
+  <a href="https://pypi.org/project/pipefault/"><img src="https://img.shields.io/pypi/v/pipefault?label=PyPI" alt="Version on PyPI"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11+-3776ab?logo=python&logoColor=white" alt="Python 3.11 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache 2.0 licence"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/mypy-strict-2a6db2" alt="Type-checked with mypy in strict mode"></a>
@@ -62,14 +63,12 @@ It runs on your machine or in CI, and needs no cloud account, service or credent
 
 ## Quickstart
 
-You need Python 3.11 or newer. pipefault is not on PyPI yet, so install it from a clone:
+You need Python 3.11 or newer:
 
 ```bash
-git clone https://github.com/sadowee/pipefault.git
-cd pipefault
 python3 -m venv .venv
 source .venv/bin/activate
-pip install .
+pip install pipefault
 pipefault demo
 ```
 
@@ -164,7 +163,7 @@ def test_orders_pipeline():
 
 It fails when `pipefault run` would. If the suite checked nothing, the test is skipped rather than passed.
 
-**In GitHub Actions**, a blocking failure fails the job. Start from the [example workflow](examples/github-actions/pipefault.yml) and its [guide](docs/github-actions.md). The example installs pipefault from PyPI, so it won't work until the first release.
+**In GitHub Actions**, a blocking failure fails the job. Start from the [example workflow](examples/github-actions/pipefault.yml) and its [guide](docs/github-actions.md).
 
 ## How it works
 
@@ -247,7 +246,7 @@ Ranges in brackets are 95% intervals from 4,000 trials per size. "0.5 added" and
 
 The price is that real drift in small samples is often reported as "not enough data" too. The [guide](docs/detectors.md) shows how much each detector catches.
 
-This is synthetic data: 10 bins, normally distributed numbers, seed 0, NumPy and other versions as in the [report](benchmarks/results/report.md). To run it again, install the development tools as shown under [Contributing](#contributing), then:
+This is synthetic data: 10 bins, normally distributed numbers, seed 0, NumPy and other versions as in the [report](benchmarks/results/report.md). To run it again, set up a [development copy](CONTRIBUTING.md#set-up), then:
 
 ```bash
 python -m benchmarks.run --seed 0 --trials 1000
@@ -289,17 +288,7 @@ Early development: the configuration format may still change. pipefault works wi
 
 ## Contributing
 
-Set up a development copy from a clone, with the virtual environment active. This needs pip 25.1 or newer:
-
-```bash
-pip install -e . --group dev
-```
-
-Before opening a pull request, run what CI runs:
-
-```bash
-ruff check . && ruff format --check . && mypy && pytest
-```
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup and the checks to run. Report security problems as [SECURITY.md](SECURITY.md) describes. The [changelog](CHANGELOG.md) lists what each version changed.
 
 ## Licence
 
