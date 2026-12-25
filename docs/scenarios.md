@@ -170,7 +170,7 @@ Only values that would become null count as unable to convert. A cast that loses
 
 ## `late_events`
 
-Records that arrive late, so their event time is older than the rest of the batch.
+Records that arrive late, so their event time is older than the rest of the batch. Choose a `delay` that fits your data: one longer than the whole period makes every late record the oldest.
 
 | Setting | Default | Limits |
 |---|---|---|

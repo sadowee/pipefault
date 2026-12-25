@@ -65,9 +65,14 @@ def test_the_naive_version_fails_only_the_comparison(example: Path) -> None:
     report = run_suite(load_config(config))
 
     assert report.status == SuiteStatus.FAILED
-    duplicates = next(s for s in report.scenarios if s.type == "duplicate_rows")
-    assert {check.type: check.status for check in duplicates.assertions} == {
+    duplicates, nulls = report.scenarios
+    checks = {check.type: check for check in duplicates.assertions}
+    assert {name: check.status for name, check in checks.items()} == {
         "not_null": Status.PASSED,
         "unique": Status.PASSED,
         "matches_baseline": Status.FAILED,
     }
+    # What the README shows.
+    text = (example / "README.md").read_text(encoding="utf-8")
+    assert checks["matches_baseline"].message in text
+    assert nulls.status == Status.FAILED

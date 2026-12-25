@@ -94,7 +94,7 @@ The function runs in the pipefault process with your permissions, so only use co
 
 With `engine: spark`, your function takes and returns a `pyspark.sql.DataFrame`. pipefault still injects the faults and checks the results itself, so scenarios and checks work the same. There is an [example](../examples/spark_orders) and a [guide for Databricks](databricks-guide.md).
 
-You need Java 17 or 21 and the `spark` extra. It is not released yet, so until 0.2.0 install it from GitHub:
+You need the `spark` extra and Java 17, or Java 21 with Spark 4. It is not released yet, so until 0.2.0 install it from GitHub:
 
 ```bash
 pip install "pipefault[spark] @ git+https://github.com/sadowee/pipefault"
@@ -107,9 +107,9 @@ Tested on Spark 3.5, 4.0, 4.1 and 4.3, on Linux. Spark on Windows is untested.
 If your module starts a Spark session when it is imported, pipefault uses that one, with your settings. Otherwise it starts a small one that only your computer can reach, keeps no log and uses the UTC time zone. Your function can get it with `SparkSession.getActiveSession()` or `df.sparkSession`.
 
 - **Do not stop the session** in your function. That ends the run with an error (exit 4), because the other scenarios need it.
-- **pipefault undoes** temporary views and SQL settings between runs. It does not undo tables or files your function writes.
+- **Before each run,** pipefault undoes the temporary views and SQL settings that the last one left. It does not undo anything else, such as global temporary views, cached data, tables or files.
 - **A session you start keeps its own log.** Spark's log can quote data values. To silence it, call `spark.sparkContext.setLogLevel("OFF")`.
-- **In one pytest process,** a session that one suite's module started stays for the next suite, with its settings.
+- **In one pytest process,** a session that one suite's module started stays for the next suite, with its settings and whatever the last run changed.
 - **`PYSPARK_PYTHON`,** if you set it, must be the same Python version that runs pipefault.
 
 ### Column types
@@ -133,7 +133,7 @@ If your module starts a Spark session when it is imported, pipefault uses that o
 
 An input with a `Time` or `Duration` column, or with times finer than a microsecond, is a configuration error, because Spark cannot hold them.
 
-These are the types Spark itself picks when it reads the same Parquet file. CSV differs: Spark reads a timestamp without a time zone as `TimestampType`, while pipefault gives your function `TimestampNTZType`. Use Parquet test data if that matters.
+Except for `Null`, these are the types Spark picks when it reads the same Parquet file. Spark cannot read nanosecond timestamps from Parquet at all, though pipefault accepts them as test data. A CSV file has no types, and Spark and pipefault guess them differently, for example for whole numbers and timestamps. Use Parquet test data if types matter.
 
 ### Errors
 
