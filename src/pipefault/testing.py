@@ -24,13 +24,23 @@ def check_suite(
 
     Skips the test if the suite checked nothing. Writes no report files.
 
+    Your code is imported afresh for every call, as ``pipefault run`` would, unless it is
+    installed in site-packages. So a change the test made to one of your modules has no effect,
+    and code that cannot be imported twice in one process fails the test. A stub the test put in
+    ``sys.modules`` is still used. Warnings your code raises are shown, but are never errors.
+
     This imports and runs the Python function named in the config, so use it only with
     code you trust.
     """
     __tracebackhide__ = True
     failure = None
     try:
-        report = run_suite(load_config(Path(config)), include_error_messages=include_error_messages)
+        with warnings.catch_warnings():
+            # pytest may turn a warning into an error, which would pass for a rejection.
+            warnings.resetwarnings()
+            report = run_suite(
+                load_config(Path(config)), include_error_messages=include_error_messages
+            )
     except KeyboardInterrupt:
         raise
     except BaseException as error:  # Polars panics are not Exceptions

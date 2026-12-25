@@ -1,4 +1,5 @@
 import importlib
+import py_compile
 import sys
 from pathlib import Path
 
@@ -169,7 +170,7 @@ def test_running_another_projects_file_is_refused(
     if imported_before:
         monkeypatch.setitem(sys.modules, "aid_five", importlib.import_module("aid_five"))
 
-    with pytest.raises(ConfigError, match=r"'aid_five\.deep'"), import_path(tmp_path / "two"):
+    with pytest.raises(ConfigError, match="'aid_five'"), import_path(tmp_path / "two"):
         load_callable("steps_five:transform", tmp_path / "two")
 
     for name in ("aid_five", "aid_five.deep"):
@@ -178,13 +179,15 @@ def test_running_another_projects_file_is_refused(
 
 def test_a_module_that_replaces_itself_is_accepted(tmp_path: Path) -> None:
     write(
-        tmp_path / "settings_object.py",
+        tmp_path / "conf_six/settings_object.py",
         "import sys\nclass Settings: ...\nsys.modules[__name__] = Settings()\n",
     )
-    write(tmp_path / "steps_six.py", "import settings_object\ndef transform(df): ...\n")
+    write(tmp_path / "steps_six.py", "import conf_six.settings_object\ndef transform(df): ...\n")
 
     with import_path(tmp_path):
         load_callable("steps_six:transform", tmp_path)
+
+    assert not {"conf_six", "conf_six.settings_object", "steps_six"} & set(sys.modules)
 
 
 def test_everything_is_put_back_after_odd_code(tmp_path: Path) -> None:
@@ -207,22 +210,201 @@ def test_everything_is_put_back_after_odd_code(tmp_path: Path) -> None:
     del sys.modules["odd_module"]
 
 
-def test_a_test_and_the_next_suite_share_one_copy_of_a_module(
+def run_in(project: Path, spec: str) -> object:
+    with import_path(project):
+        return load_callable(spec, project)()
+
+
+def test_a_module_the_test_file_imported_is_imported_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Otherwise the test could patch one copy while the suite runs another."""
-    write(tmp_path / "whole/__init__.py", "")
-    write(tmp_path / "whole/steps.py", "def transform(df): ...\n")
+    """The test file's copy may be tied to another helper of the same name."""
+    write(tmp_path / "tests/aid_six.py", "NAME = 'the wrong helper'\n")
+    write(tmp_path / "aid_six.py", "NAME = 'the project'\n")
+    write(tmp_path / "steps_eight.py", "from aid_six import NAME\ndef which(): return NAME\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.syspath_prepend(tmp_path / "tests")
+    theirs = importlib.import_module("steps_eight")
+    assert theirs.which() == "the wrong helper"
+
+    assert run_in(tmp_path, "steps_eight:which") == "the project"
+
+    assert sys.modules["steps_eight"] is theirs
+    for name in ("aid_six", "steps_eight"):
+        monkeypatch.delitem(sys.modules, name)
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_nothing_a_project_imported_reaches_the_next_one(tmp_path: Path, link: bool) -> None:
+    """Not even from a folder outside the project, or through a link to one."""
+    for project in ("one", "two"):
+        write(tmp_path / project / "settings_nine.py", f"NAME = {project!r}\n")
+        shared = write(
+            tmp_path / ("" if link else project) / "common/aid_nine.py",
+            "from settings_nine import NAME\n",
+        )
+        jobs = tmp_path / project / "jobs"
+        add = f"import sys\nsys.path[:0] = [{str(shared.parent)!r}, {str(jobs.parent)!r}]\n"
+        write(
+            jobs / "steps_nine.py",
+            f"{'' if link else add}from aid_nine import NAME\ndef which(): return NAME\n",
+        )
+        if link:
+            (jobs / "aid_nine.py").symlink_to(shared)
+            write(jobs / "settings_nine.py", f"NAME = {project!r}\n")
+
+    for project in ("one", "two"):
+        assert run_in(tmp_path / project / "jobs", "steps_nine:which") == project
+
+    assert not {"aid_nine", "settings_nine", "steps_nine"} & set(sys.modules)
+
+
+def test_a_project_module_does_not_stand_in_for_a_standard_one(tmp_path: Path) -> None:
+    write(tmp_path / "this.py", "def which(): return 'project'\n")
+    assert "this" not in sys.modules
+
+    assert run_in(tmp_path, "this:which") == "project"
+
+    assert "this" not in sys.modules
+
+
+def test_a_project_below_an_installed_folder_is_still_a_project(tmp_path: Path) -> None:
+    project = tmp_path / "site-packages/project"
+    write(project / "jobs_15/steps.py", "def which(): return 'project'\n")
+
+    assert run_in(project, "jobs_15.steps:which") == "project"
+
+    assert not {"jobs_15", "jobs_15.steps"} & set(sys.modules)
+
+
+def test_the_hosts_packages_are_left_as_they_were(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "whole/__init__.py", "steps = 'set by the package'\n")
+    write(tmp_path / "whole/steps.py", "def which(): return 'project'\n")
     monkeypatch.syspath_prepend(tmp_path)
     package = importlib.import_module("whole")
 
-    with import_path(tmp_path):
-        load_callable("whole.steps:transform", tmp_path)
-    assert not hasattr(package, "steps")  # what `from whole import steps` looks at first
+    assert run_in(tmp_path, "whole.steps:which") == "project"
 
-    steps = importlib.import_module("whole.steps")
-    with import_path(tmp_path):
-        assert load_callable("whole.steps:transform", tmp_path) is steps.transform
-    assert sys.modules["whole.steps"] is package.steps is steps
-    for name in ("whole", "whole.steps"):
+    assert sys.modules["whole"] is package
+    assert package.steps == "set by the package"
+    monkeypatch.delitem(sys.modules, "whole")
+
+
+def test_a_namespace_shared_with_an_installed_package_is_left_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Company code is often split like this. The installed part must stay usable."""
+    installed = tmp_path / "site-packages"
+    write(installed / "acme_ten/core.py", "")
+    monkeypatch.syspath_prepend(installed)
+    core = importlib.import_module("acme_ten.core")
+    for project in ("one", "two"):
+        write(
+            tmp_path / project / "acme_ten/jobs.py",
+            f"import acme_ten.core\ndef which(): return acme_ten.core and {project!r}\n",
+        )
+        write(
+            tmp_path / project / "steps_ten.py",
+            "from acme_ten import jobs\ndef which(): return jobs.which()\n",
+        )
+        assert run_in(tmp_path / project, "steps_ten:which") == project
+
+    package = sys.modules["acme_ten"]
+    assert package.core is core
+    assert not hasattr(package, "jobs")
+    for name in ("acme_ten", "acme_ten.core"):
         monkeypatch.delitem(sys.modules, name)
+
+
+def test_the_hosts_part_of_a_shared_namespace_is_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "site-packages/acme_16/core.py", "")
+    write(tmp_path / "host/acme_16/jobs.py", "")
+    for folder in ("site-packages", "host"):
+        monkeypatch.syspath_prepend(tmp_path / folder)
+    jobs = importlib.import_module("acme_16.jobs")
+
+    with import_path(tmp_path / "project"):
+        assert "acme_16.jobs" not in sys.modules
+        assert not hasattr(sys.modules["acme_16"], "jobs")
+
+    assert sys.modules["acme_16.jobs"] is sys.modules["acme_16"].jobs is jobs
+    for name in ("acme_16", "acme_16.jobs"):
+        monkeypatch.delitem(sys.modules, name)
+
+
+def test_polars_is_never_loaded_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It can sit outside site-packages, for example after ``pip install --target``."""
+    monkeypatch.setattr(pl, "__file__", str(tmp_path / "vendored/polars/__init__.py"))
+    monkeypatch.setattr(pl, "__path__", [str(tmp_path / "vendored/polars")])
+
+    with import_path(tmp_path / "vendored"):
+        assert sys.modules["polars"] is pl
+
+
+def test_a_folder_of_tests_comes_last(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """pytest puts it first, so a test helper would beat the code the project shares."""
+    write(tmp_path / "shared/aid_17.py", "NAME = 'shared'\n")
+    write(tmp_path / "project/tests/aid_17.py", "NAME = 'test helper'\n")
+    write(tmp_path / "project/tests/test_steps.py", "")
+    write(tmp_path / "project/steps_17.py", "from aid_17 import NAME\ndef which(): return NAME\n")
+    monkeypatch.syspath_prepend(tmp_path / "shared")
+    monkeypatch.syspath_prepend(tmp_path / "project/tests")
+
+    assert run_in(tmp_path / "project", "steps_17:which") == "shared"
+
+
+def test_a_folder_hidden_by_another_projects_module_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "one/aid_eleven.py", "rules = None\n")
+    write(tmp_path / "two/aid_eleven/rules.py", "")
+    write(tmp_path / "two/steps_eleven.py", "from aid_eleven import rules\ndef f(): ...\n")
+    monkeypatch.syspath_prepend(tmp_path / "one")
+
+    with pytest.raises(ConfigError, match="'aid_eleven'"):
+        run_in(tmp_path / "two", "steps_eleven:f")
+
+
+def test_an_installed_package_may_share_its_name_with_a_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder of jobs named after the tool they use. A new process finds the package too."""
+    installed = tmp_path / "site-packages"
+    write(installed / "tool_twelve/__init__.py", "")
+    write(installed / "tool_twelve/models.py", "NAME = 'installed'\n")
+    write(tmp_path / "project/tool_twelve/models.py", "")
+    write(
+        tmp_path / "project/steps_twelve.py",
+        "from tool_twelve.models import NAME\ndef which(): return NAME\n",
+    )
+    monkeypatch.syspath_prepend(installed)
+
+    assert run_in(tmp_path / "project", "steps_twelve:which") == "installed"
+
+    for name in ("tool_twelve", "tool_twelve.models"):
+        monkeypatch.delitem(sys.modules, name)
+
+
+def test_a_module_without_source_is_the_projects_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = write(tmp_path / "steps_13.py", "def which(): return 'project'\n")
+    py_compile.compile(str(source), cfile=str(tmp_path / "steps_13.pyc"))
+    source.unlink()
+    write(tmp_path / "site-packages/steps_13.py", "def which(): return 'another'\n")
+    monkeypatch.syspath_prepend(tmp_path / "site-packages")
+    monkeypatch.setitem(sys.modules, "steps_13", importlib.import_module("steps_13"))
+
+    assert run_in(tmp_path, "steps_13:which") == "project"
+
+
+def test_code_that_stops_its_own_import_is_a_config_error(tmp_path: Path) -> None:
+    """pytest's skip and Polars panics are not Exceptions."""
+    write(tmp_path / "steps_14.py", "class Stop(BaseException): ...\nraise Stop\n")
+
+    with pytest.raises(ConfigError, match="raised Stop"):
+        run_in(tmp_path, "steps_14:f")
