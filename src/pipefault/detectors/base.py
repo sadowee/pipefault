@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pipefault.dtypes import dtype_name
 from pipefault.scenarios.base import Names
+from pipefault.scenarios.numeric import finite_values
 
 Threshold = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 Alpha = Annotated[float, Field(gt=0, lt=1, strict=True)]
@@ -147,6 +148,12 @@ def decide(effect: float, threshold: float, p_value: float, alpha: float) -> Out
     if effect <= threshold:
         return Outcome.NO_DRIFT
     return Outcome.DRIFT if p_value < alpha else Outcome.NOT_ENOUGH_DATA
+
+
+def present_values(frame: pl.DataFrame, column: str) -> tuple[pl.Series, Sample]:
+    """The column's finite values, and how many rows did not have one."""
+    values = finite_values(frame, column)
+    return values.drop_nulls(), Sample(frame.height, values.null_count())
 
 
 def not_compared(why: str, reference: Sample, current: Sample) -> Comparison:
