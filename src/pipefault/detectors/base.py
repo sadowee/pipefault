@@ -19,6 +19,9 @@ Share = Annotated[Threshold, Field(lt=1)]
 """For an effect that cannot exceed 1. With 5, meant as 5%, a check would pass for ever."""
 Alpha = Annotated[float, Field(gt=0, lt=1, strict=True)]
 
+# A threshold that chance passes more often than this gets a warning.
+_TOO_OFTEN = 0.01
+
 
 # The largest whole number up to which Float64 holds every one exactly.
 _LARGEST_EXACT = 2**53
@@ -138,6 +141,7 @@ class DriftCheck(BaseModel):
         effect: float,
         statistic: float,
         p_value: float,
+        false_alarm_rate: float | None = None,
     ) -> Comparison:
         outcome = decide(effect, self.threshold, p_value, self.alpha)
         found = f"{self.label or self.type} {effect:.3g}"
@@ -149,9 +153,15 @@ class DriftCheck(BaseModel):
                 f"not enough data to say: {found} is above {limit}, but chance could explain it"
             ),
         }[outcome]
+        message = f"{verdict}; p {p_value:.3g}; {_sizes(reference, current)}"
+        if false_alarm_rate is not None and false_alarm_rate > _TOO_OFTEN:
+            message += (
+                f"; with this few rows for this many bins, chance alone puts it above {limit} "
+                f"in about {false_alarm_rate:.0%} of samples"
+            )
         return Comparison(
             outcome=outcome,
-            message=f"{verdict}; p {p_value:.3g}; {_sizes(reference, current)}",
+            message=message,
             method=method,
             reference_rows=reference.rows,
             current_rows=current.rows,
@@ -160,6 +170,7 @@ class DriftCheck(BaseModel):
             effect=effect,
             statistic=statistic,
             p_value=p_value,
+            false_alarm_rate=false_alarm_rate,
         )
 
 

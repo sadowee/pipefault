@@ -101,6 +101,37 @@ def test_the_message_states_the_decision_and_its_numbers() -> None:
 
 
 @pytest.mark.parametrize(
+    ("rate", "warning"),
+    [
+        (None, ""),
+        (0.01, ""),
+        (
+            0.35,
+            "; with this few rows for this many bins, chance alone puts it above 0.5 "
+            "in about 35% of samples",
+        ),
+    ],
+)
+def test_a_threshold_that_chance_often_passes_is_pointed_out(
+    rate: float | None, warning: str
+) -> None:
+    result = Gap(columns=("x",))._result(
+        Sample(3, 1),
+        Sample(4, 0),
+        method="none",
+        effect=0.1,
+        statistic=1.0,
+        p_value=0.9,
+        false_alarm_rate=rate,
+    )
+
+    assert result.message == (
+        f"gap 0.1, not above 0.5; p 0.9; 3 and 4 rows, 1 and 0 of them missing{warning}"
+    )
+    assert result.false_alarm_rate == rate
+
+
+@pytest.mark.parametrize(
     "settings",
     [
         {"threshold": 0.0},
