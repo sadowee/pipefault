@@ -338,6 +338,8 @@ def test_problem_tells_a_stopped_or_dead_spark_from_a_working_one(
     assert spark_engine.problem() is None
     printed = in_new_process(
         """
+        import os
+
         import polars as pl
         from pipefault.engines.spark import SparkEngine
 
@@ -354,9 +356,10 @@ def test_problem_tells_a_stopped_or_dead_spark_from_a_working_one(
         print("stopped:", engine.problem())
 
         engine, session = started()
-        process = session.sparkContext._gateway.proc
-        process.kill()
-        process.wait()
+        context = session.sparkContext
+        # Java itself, because on Windows the process PySpark started is only a script around it.
+        os.kill(context._jvm.java.lang.ProcessHandle.current().pid(), 9)
+        context._gateway.proc.wait()
         print("killed:", engine.problem())
         """
     )
