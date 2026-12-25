@@ -17,8 +17,8 @@ def test_loads_parquet_and_csv(tmp_path: Path) -> None:
     FRAME.write_parquet(tmp_path / "data.parquet")
     FRAME.write_csv(tmp_path / "data.csv")
 
-    assert_frame_equal(load_frame(tmp_path / "data.parquet"), FRAME)
-    assert_frame_equal(load_frame(tmp_path / "data.csv"), FRAME)
+    assert_frame_equal(load_frame(tmp_path / "data.parquet", tmp_path), FRAME)
+    assert_frame_equal(load_frame(tmp_path / "data.csv", tmp_path), FRAME)
 
 
 def test_csv_types_come_from_the_whole_file(tmp_path: Path) -> None:
@@ -26,7 +26,7 @@ def test_csv_types_come_from_the_whole_file(tmp_path: Path) -> None:
     path = tmp_path / "data.csv"
     path.write_text("code\n" + "1\n" * 5000 + "x\n")
 
-    assert load_frame(path)["code"].to_list()[-1] == "x"
+    assert load_frame(path, tmp_path)["code"].to_list()[-1] == "x"
 
 
 @pytest.mark.parametrize(
@@ -39,12 +39,44 @@ def test_unusable_input_is_a_config_error(
     (tmp_path / name).write_bytes(content)
 
     with pytest.raises(ConfigError, match=why):
-        load_frame(tmp_path / name)
+        load_frame(tmp_path / name, tmp_path)
 
 
 def test_missing_input_is_a_config_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="does not exist"):
-        load_frame(tmp_path / "nope.csv")
+        load_frame(tmp_path / "nope.csv", tmp_path)
+
+
+def test_a_link_to_itself_is_a_config_error(tmp_path: Path) -> None:
+    (tmp_path / "loop.csv").symlink_to("loop.csv")
+
+    with pytest.raises(ConfigError, match=r"loop\.csv does not exist"):
+        load_frame(tmp_path / "loop.csv", tmp_path)
+
+
+def test_an_impossible_path_is_a_config_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="does not exist"):
+        load_frame(tmp_path / "a\0b.csv", tmp_path)
+
+
+@pytest.mark.parametrize("path", ["__file__", "Path(__file__)"])
+def test_an_import_error_hides_where_a_linked_module_really_is(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, path: str
+) -> None:
+    """As when macOS cannot load a compiled module: it lists both paths."""
+    real = tmp_path_factory.mktemp("elsewhere") / "proj_linked.py"
+    real.write_text(
+        "from pathlib import Path\n"
+        "raise ImportError(f'tried {__file__}, {Path(__file__).resolve()}', path=PATH)\n".replace(
+            "PATH", path
+        )
+    )
+    (tmp_path / "proj_linked.py").symlink_to(real)
+
+    with import_path(tmp_path), pytest.raises(ConfigError) as caught:
+        load_callable("proj_linked:run", tmp_path)
+
+    assert caught.value.message.endswith("tried proj_linked.py, proj_linked.py")
 
 
 def test_loads_a_callable_from_the_project(tmp_path: Path) -> None:

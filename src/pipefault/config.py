@@ -27,6 +27,7 @@ from pipefault.detectors.ks import KS
 from pipefault.detectors.psi import PSI
 from pipefault.detectors.robust_zscore import RobustZScore
 from pipefault.errors import ConfigError
+from pipefault.loading import shown_path
 from pipefault.scenarios.batch import EmptyBatch, TruncatedBatch
 from pipefault.scenarios.distribution import CategoryShift, NumericShift
 from pipefault.scenarios.duplicates import DuplicateRows
@@ -125,14 +126,22 @@ class LoadedConfig:
 
 
 def load_config(path: Path) -> LoadedConfig:
+    # Without a config there is no project folder, so the working directory stands in for it.
+    shown = shown_path(path, Path.cwd())
     try:
         data = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
     except FileNotFoundError:
-        raise ConfigError(f"{path} does not exist") from None  # these messages say everything
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
-        raise ConfigError(f"cannot read {path}: {error}") from None
+        raise ConfigError(f"{shown} does not exist") from None  # these messages say everything
+    except OSError as error:  # its full text repeats the path
+        raise ConfigError(f"cannot read {shown}: {error.strerror}") from None
+    except (UnicodeDecodeError, yaml.YAMLError) as error:
+        if isinstance(error, yaml.MarkedYAMLError):
+            for mark in (error.context_mark, error.problem_mark):
+                if mark:  # keep the line number, but do not quote the line, which can hold a path
+                    mark.buffer = None
+        raise ConfigError(f"cannot read {shown}: {error}") from None
     if not isinstance(data, dict):
-        raise ConfigError(f"{path} must contain settings such as 'version' and 'pipeline'")
+        raise ConfigError(f"{shown} must contain settings such as 'version' and 'pipeline'")
     try:
         config = Config.model_validate(data)
     except ValidationError as error:

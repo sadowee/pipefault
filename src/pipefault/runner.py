@@ -29,7 +29,7 @@ from pipefault.config import Config, LoadedConfig
 from pipefault.drift import DriftChecks
 from pipefault.engines import Engine, get_engine
 from pipefault.errors import BadReturnError, ConfigError
-from pipefault.loading import file_sha256, import_path, load_callable, load_frame
+from pipefault.loading import file_sha256, import_path, load_callable, load_frame, shown_path
 from pipefault.models import (
     AssertionResult,
     BaselineResult,
@@ -58,13 +58,13 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
     started, clock = datetime.now(UTC), time.perf_counter()
     config, base_dir = loaded.config, loaded.base_dir
     input_path = base_dir / config.pipeline.input
-    frame = load_frame(input_path)
+    frame = load_frame(input_path, base_dir)
     input_info = _input_info(input_path, base_dir, frame)
 
     drift = None
     if config.drift is not None:
         reference_path = base_dir / config.drift.reference
-        reference = load_frame(reference_path, "drift.reference")
+        reference = load_frame(reference_path, base_dir, "drift.reference")
         reference_info = _input_info(reference_path, base_dir, reference)
         drift = DriftChecks(config.drift, reference, frame)
         drift.check_fit()
@@ -155,9 +155,9 @@ class _Pipeline:
             file = Path(entry.filename).resolve()
             in_project = file.is_relative_to(self.base_dir) and "site-packages" not in file.parts
             if in_project or file == own_file:
-                return f"{_shown_path(file, self.base_dir)}:{entry.lineno}"
+                return f"{shown_path(file, self.base_dir)}:{entry.lineno}"
         if code and own_file:  # a bad return raises in our code, so point at the function
-            return f"{_shown_path(own_file, self.base_dir)}:{code.co_firstlineno}"
+            return f"{shown_path(own_file, self.base_dir)}:{code.co_firstlineno}"
         return None
 
 
@@ -393,7 +393,7 @@ def _suite_status(
 
 def _input_info(path: Path, base_dir: Path, frame: pl.DataFrame) -> InputInfo:
     return InputInfo(
-        path=_shown_path(path, base_dir),
+        path=shown_path(path, base_dir),
         sha256=file_sha256(path),
         rows=frame.height,
         columns=frame.width,
@@ -402,11 +402,3 @@ def _input_info(path: Path, base_dir: Path, frame: pl.DataFrame) -> InputInfo:
 
 def _changed(path: Path, before: InputInfo) -> bool:
     return not path.is_file() or file_sha256(path) != before.sha256
-
-
-def _shown_path(path: Path, base_dir: Path) -> str:
-    """A path without anything above the project, which could reveal a username."""
-    resolved = path.resolve()
-    if resolved.is_relative_to(base_dir):
-        return resolved.relative_to(base_dir).as_posix()
-    return path.name

@@ -196,6 +196,19 @@ def test_unreadable_files_are_config_errors(tmp_path: Path, text: str) -> None:
         load_config(write(tmp_path, text))
 
 
+def test_a_syntax_error_names_the_line_without_quoting_it(tmp_path: Path) -> None:
+    """The line can hold a full path, which could reveal a username."""
+    text = VALID.replace("input: ", "input: /home/alice/x.csv: ", 1)
+    line = next(i for i, row in enumerate(text.splitlines(), 1) if "alice" in row)
+
+    with pytest.raises(
+        ConfigError, match=f"mapping values are not allowed.*\\n.*line {line},"
+    ) as caught:
+        load_config(write(tmp_path, text))
+
+    assert "alice" not in str(caught.value)
+
+
 def test_a_missing_file_is_a_config_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="does not exist"):
         load_config(tmp_path / "nope.yaml")
