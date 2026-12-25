@@ -19,7 +19,7 @@ drift:
       blocking: true
 ```
 
-The reference is a `.parquet` or `.csv` file with the same column names. It is never modified. Do not use the input itself: that compares nothing, and is reported as skipped.
+The reference is a `.parquet` or `.csv` file with the same column names. A relative path starts from the config file's folder. It is never modified. Do not use the input itself: that compares nothing, and is reported as skipped.
 
 Each column gets its own result, named like `ks(amount)`. pipefault compares twice:
 
@@ -81,7 +81,7 @@ The two-sample Kolmogorov-Smirnov test. D is the largest gap between the two cum
   threshold: 0.15
 ```
 
-The p-value is exact when the larger side has up to 1,000 values, and a large-sample approximation above that. It assumes that no two values are equal. Many repeated values, as in ratings or rounded prices, can hide drift; `psi` suits those better.
+The chance test assumes that both datasets come from the same distribution. The p-value is exact when the larger side has up to 1,000 values, and a large-sample approximation above that. It assumes that no two values are equal. Many repeated values, as in ratings or rounded prices, can hide drift; `psi` suits those better.
 
 ## `psi`
 
@@ -110,7 +110,11 @@ How the bins are made:
 
 **The usual rule, "above 0.2 is drift", does not hold on small data.** Chance alone often passes it. pipefault therefore also asks whether chance explains the result, and says how often chance passes your threshold when that is more than 1% of samples.
 
-A column where nearly every value is different, such as an ID, has no shares to compare. It is skipped, unless its share of missing values has clearly changed. Fewer than 5 rows on either side are not compared.
+**IDs:** a text column where nearly every value is different has no shares to compare. It is skipped, unless its share of missing values has clearly changed. A numeric ID is binned like any other number, so IDs that keep counting up look like drift. Do not check those.
+
+Fewer than 5 rows on either side are not compared.
+
+The chance test assumes that both datasets have the same share of rows in every bin. If so, PSI divided by (1/n + 1/m), for n and m rows, roughly follows a chi-square distribution.
 
 ## `jensen_shannon`
 
@@ -127,7 +131,7 @@ The Jensen-Shannon divergence of the same bins, in bits: 0 means equal shares, 1
   threshold: 0.02
 ```
 
-It uses the same chance test as `psi`, so the two mostly differ in scale. Its advantage is that it has an upper limit. You rarely need both.
+Nothing is added to the bins for the divergence itself. The chance test is the one from `psi`, on the same bins, so the two mostly differ in scale. The advantage of this one is that it has an upper limit. You rarely need both.
 
 ## `robust_zscore`
 
@@ -145,7 +149,7 @@ Counts outliers, and reports how much their share of rows has risen. A value is 
   blocking: true
 ```
 
-Only a rise counts; fewer outliers are never drift. It is not compared when about half or more of the reference's values are the same, because that leaves no spread to measure. The same goes for an input with no outliers and too few rows to show a rise as small as `threshold`.
+The chance test is Fisher's exact test, and assumes that both datasets have the same share of outliers. Only a rise counts; fewer outliers are never drift. It is not compared when about half or more of the reference's values are the same, because that leaves no spread to measure. The same goes for an input with no outliers and too few rows to show a rise as small as `threshold`.
 
 It looks at extreme values only. If every value moves a little, use `ks`.
 
@@ -166,7 +170,7 @@ The price is that small real changes need more rows to show. It is often better 
 ## Reading the results
 
 - **"Not noticed" is not always a miss.** A detector on `amount` has nothing to notice when a fault changes `status`, or only shuffles the rows.
-- **"No answer"** means that there is no telling: the fault removed the column or changed its type, the clean input already drifts, or there is too little data.
+- **"No answer"** means that there is no telling: the fault removed the column or changed its type, the clean input already drifts, there is too little data, or the detector could not compare the column or could not run.
 - **A pass depends on your threshold.** Look at the measured value too.
 - **The tests assume independent rows.** Many rows from one customer or one day look like more evidence than they are, which causes false alarms.
 - **The report holds no data values:** only counts, column names, your settings and the statistics.
@@ -201,9 +205,9 @@ Start with how large each change really is, as each detector measures it:
 | missing_categories | no limit | 0.0519 | not scored | not scored |
 <!-- end benchmark: effects -->
 
-Only changes above the threshold are found reliably, however many rows you have. "No limit" means that PSI keeps rising with the number of rows, because the change fills a bin that is empty in the reference.
+With enough rows, changes above the threshold are found and changes below it are not. Close to the threshold, either can happen. "No limit" means that PSI keeps rising with the number of rows, because the change fills a bin that is empty in the reference.
 
-This is how often each detector reported drift with 1,000 rows a side. For `none` and `none_categories` nothing changed, so every alarm is false:
+This is how often each detector reported drift with 1,000 rows a side, in 1,000 trials per case. The report has the 95% intervals. For `none` and `none_categories` nothing changed, so every alarm is false:
 
 <!-- benchmark: summary -->
 | Case | `psi` | `jensen_shannon` | `ks` | `robust_zscore` |
@@ -224,7 +228,7 @@ How to read the two together:
 
 - **These rates do not rank the detectors.** They mostly show how the default thresholds relate to these changes. `ks` reports `mean_shift_small` often, but only because the change is just below its threshold and chance lifts it over. With many more rows, the rate falls.
 - **Each detector is blind to something.** `ks` leaves out missing values and hardly reacts to a few outliers. `psi` and `jensen_shannon` hardly react to outliers either. `robust_zscore` looks at nothing else.
-- **A small new category is easy to miss.** For `jensen_shannon` it is below the default threshold. `psi` finds it only with enough rows, because on small data the new category is counted together with other rare ones. If new categories matter, check them with `allowed_values`, or lower the threshold.
+- **A small new category is easy to miss.** For `jensen_shannon` it is below the default threshold. `psi` finds it reliably only with many rows. On small data the new category is counted together with other rare ones, and after that PSI needs more rows to rise above the threshold. If new categories matter, check them with `allowed_values`, or lower the threshold.
 - **With 50 rows a side, most changes are missed.** Collect more rows before you rely on a drift check.
 
 The usual PSI rule looks only at the threshold. Nothing changed in this data, so every alarm is false:
@@ -238,7 +242,7 @@ The usual PSI rule looks only at the threshold. Nothing changed in this data, so
 | 500 | 0.0% (0.0 to 0.1) | 0.0% (0.0 to 0.1) | under 0.001% | 0.0% (0.0 to 0.1) | 0.0% |
 <!-- end benchmark: psi rule -->
 
-The two "above threshold" columns are the usual rule, with two common ways to treat empty bins. The last two columns are what pipefault does with the same data.
+Ranges in brackets are 95% intervals from 4,000 trials per size. "0.5 added" and "floored" are two common ways to treat empty bins: add 0.5 to every bin, or set an empty bin's share to 0.0001. "Chi-square estimate" is how often pipefault expects chance to pass the threshold. The last two columns are what pipefault does with the same data.
 
 **What the benchmark does not show:** how the detectors do on your data. It uses normally distributed numbers and one set of categories, one column at a time, with independent rows. Your thresholds and row counts matter more than these figures.
 

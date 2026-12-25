@@ -35,7 +35,7 @@ def _load(text: str, tmp_path: Path) -> None:
 
 
 def test_full_configs_load(tmp_path: Path) -> None:
-    blocks = [b for p in (README, SCENARIOS, CONFIGURATION, DETECTORS) for b in _yaml_blocks(p)]
+    blocks = [b for p in (README, SCENARIOS, CONFIGURATION) for b in _yaml_blocks(p)]
     full = [b for b in blocks if b.startswith("version:")]
     assert full
     for block in full:
@@ -131,8 +131,26 @@ def test_measured_rates_appear_only_in_benchmark_tables(page: Path) -> None:
         "",
         page.read_text(encoding="utf-8"),
         flags=re.M | re.S,
-    )
-    assert set(re.findall(r"\d+(?:\.\d+)?%", text)) <= {"1%", "5%", "40%", "95%"}
+    ).replace("95% intervals", "")
+    assert set(re.findall(r"\d+(?:\.\d+)?%", text)) <= {"1%", "5%", "40%"}
+
+
+@pytest.mark.parametrize("page", [README, DETECTORS])
+def test_drift_sections_load(page: Path, tmp_path: Path) -> None:
+    sections = [b for b in _yaml_blocks(page) if b.startswith("drift:")]
+    assert sections
+    for section in sections:
+        _load(_wrap("scenarios", [{"type": "empty_batch"}]) + section, tmp_path)
+
+
+def test_the_guide_gives_the_real_defaults() -> None:
+    text = DETECTORS.read_text(encoding="utf-8")
+    for cls in get_args(get_args(AnyDriftCheck)[0]):
+        name = get_args(cls.model_fields["type"].annotation)[0]
+        part = text.split(f"\n## `{name}`\n")[1].split("\n## ")[0]
+        shown = dict(re.findall(r"^\| `(\w+)` \| (\S+) \|", part, re.M))
+        own = set(cls.model_fields) - {"type", "columns", "alpha", "blocking"}
+        assert shown == {field: f"{cls.model_fields[field].default:g}" for field in own}
 
 
 def _actions(workflow: dict[Any, Any]) -> list[str]:

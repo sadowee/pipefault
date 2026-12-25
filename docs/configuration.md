@@ -99,7 +99,7 @@ The function runs in the pipefault process with your permissions, so only use co
 
 ## Paths and imports
 
-Relative paths (`input`, `output_dir`) start from the config file's folder, not from where you run the command. That folder is also put first on the Python import path, so `pipelines.orders` means `pipelines/orders.py` beside the config. Your own dependencies must be installed in the same environment. A module named like one in Python's standard library may not be used, so give it another name.
+Relative paths (`input`, `output_dir`, `drift.reference`) start from the config file's folder, not from where you run the command. That folder is also put first on the Python import path, so `pipelines.orders` means `pipelines/orders.py` beside the config. Your own dependencies must be installed in the same environment. A module named like one in Python's standard library may not be used, so give it another name.
 
 ## Quoting text
 

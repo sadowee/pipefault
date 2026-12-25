@@ -206,7 +206,7 @@ When several exit codes apply, the first match in this order wins:
 | 2 | Invalid configuration or command usage, including a callable that cannot be imported or a scenario column missing from the input. Checked before anything runs |
 | 3 | Baseline invalid: the pipeline raises, or fails a blocking check, on clean input |
 | 4 | Harness or environment error |
-| 1 | A blocking check failed, the pipeline crashed, or it returned something other than a dataframe, under a fault |
+| 1 | A blocking check failed, the pipeline crashed, or it returned something other than a dataframe, under a fault. Or a blocking drift check found drift in the clean input |
 | 0 | None of the above. Warnings and skips are allowed and always shown |
 
 - The baseline is checked against every assertion, whatever scenarios it is limited to. If the baseline is invalid, the faults do not run and are listed as not run.

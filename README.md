@@ -104,7 +104,7 @@ Paths and imports start from the config file's directory. Each run writes `repor
 | Exit code | Meaning |
 |---|---|
 | 0 | No blocking failure. Warnings and skipped checks are still shown |
-| 1 | A blocking check failed, or the pipeline crashed, under a fault |
+| 1 | A blocking check failed, or the pipeline crashed, under a fault. Or a blocking drift check found drift in the clean input |
 | 2 | The configuration is wrong |
 | 3 | The pipeline fails its contract on clean input, so no faults were tried |
 | 4 | pipefault itself or its environment failed |
@@ -165,7 +165,9 @@ A drift check needs a large enough difference *and* enough data to rule out chan
 | 500 | 0.0% (0.0 to 0.1) | 0.0% (0.0 to 0.1) | under 0.001% | 0.0% (0.0 to 0.1) | 0.0% |
 <!-- end benchmark: psi rule -->
 
-"Not enough data" is reported as skipped, never as a pass. This is synthetic data: 10 bins, normally distributed numbers, seed 0, NumPy and other versions as in the [report](benchmarks/results/report.md). To run it again from a clone:
+Ranges in brackets are 95% intervals from 4,000 trials per size. "0.5 added" and "floored" are two common ways to treat empty bins: add 0.5 to every bin, or set an empty bin's share to 0.0001. "Chi-square estimate" is how often pipefault expects chance to pass the threshold. The last two columns are what pipefault does with the same data. "Not enough data" is reported as skipped, never as a pass.
+
+This is synthetic data: 10 bins, normally distributed numbers, seed 0, NumPy and other versions as in the [report](benchmarks/results/report.md). To run it again from a clone:
 
 ```bash
 python -m benchmarks.run --seed 0 --trials 1000
