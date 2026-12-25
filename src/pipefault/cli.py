@@ -12,8 +12,16 @@ from pipefault.config import load_config
 from pipefault.demo import write_demo
 from pipefault.errors import ConfigError
 from pipefault.models import EXIT_CODES, EXIT_CONFIG_ERROR, SuiteReport, SuiteStatus
-from pipefault.reporting import render_console, write_reports
+from pipefault.reporting import (
+    render_console,
+    render_failure,
+    render_failure_markdown,
+    render_markdown,
+    write_github_summary,
+    write_reports,
+)
 from pipefault.runner import run_suite
+from pipefault.starter import STARTER_CONFIG
 
 app = typer.Typer(
     name="pipefault",
@@ -62,9 +70,34 @@ def run(
 
     This imports and runs the Python function named in the config, so use it only with
     code you trust.
+
+    In GitHub Actions, the report also appears on the run's summary page.
     """
-    report = _run_and_report(config, include_error_messages=include_error_messages)
+    report = _run_and_report(config, include_error_messages=include_error_messages, summary=True)
     raise typer.Exit(report.exit_code)
+
+
+@app.command()
+def init(
+    config: Annotated[
+        Path, typer.Option("--config", "-c", help="The file to create.", show_default=True)
+    ] = Path("pipefault.yaml"),
+) -> None:
+    """Create a starter config. Never overwrites a file."""
+    try:
+        with config.open("x", encoding="utf-8", newline="\n") as file:
+            file.write(STARTER_CONFIG)
+    except FileExistsError as error:
+        typer.echo(f"{config} already exists, so nothing was changed", err=True)
+        raise typer.Exit(EXIT_CONFIG_ERROR) from error
+    except OSError as error:
+        typer.echo(f"Could not write {config}: {error}", err=True)
+        raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
+    typer.echo(
+        f"Created {config}. It expects a function pipelines.orders:transform and test data in\n"
+        "data/orders.parquet. Edit the lines marked CHANGE to use your own, then run:\n"
+        f"pipefault run{'' if config == Path('pipefault.yaml') else f' -c {config}'}"
+    )
 
 
 @app.command()
@@ -95,7 +128,9 @@ def demo() -> None:
     typer.echo(f"\nThe failure above is the point of the demo. Try it: pipefault run -c {naive}")
 
 
-def _run_and_report(config: Path, *, include_error_messages: bool = False) -> SuiteReport:
+def _run_and_report(
+    config: Path, *, include_error_messages: bool = False, summary: bool = False
+) -> SuiteReport:
     """Run one suite, save its reports and print the result, or exit with 2 or 4."""
     try:
         loaded = load_config(config)
@@ -105,22 +140,24 @@ def _run_and_report(config: Path, *, include_error_messages: bool = False) -> Su
         typer.echo(f"Reports: {_relative(directory)}")
     except KeyboardInterrupt:
         raise
-    except ConfigError as error:
-        typer.echo(f"Configuration error\n{error}", err=True)
-        if error.__cause__ and include_error_messages:
-            typer.echo(f"Caused by: {error.__cause__}", err=True)
-        elif error.__cause__:
-            typer.echo("Add --include-error-messages for the original error.", err=True)
-        raise typer.Exit(EXIT_CONFIG_ERROR) from error
     except BaseException as error:  # Polars panics are not Exceptions
-        # The message is left out because it could quote the user's data.
-        detail = f": {error}" if include_error_messages else ""
-        typer.echo(
-            f"pipefault itself failed, so nothing was proven ({type(error).__name__}{detail})",
-            err=True,
-        )
-        raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
+        typer.echo(render_failure(error, include_error_messages=include_error_messages), err=True)
+        if summary:
+            _summarise(
+                render_failure_markdown(error, include_error_messages=include_error_messages)
+            )
+        mistake = isinstance(error, ConfigError)
+        raise typer.Exit(EXIT_CONFIG_ERROR if mistake else EXIT_CODES[SuiteStatus.ERROR]) from error
+    if summary:
+        _summarise(render_markdown(report))
     return report
+
+
+def _summarise(markdown: str) -> None:
+    try:
+        write_github_summary(markdown)
+    except OSError as error:  # the verdict and the saved reports are still good
+        typer.echo(f"Warning: could not write the GitHub summary: {error}", err=True)
 
 
 def _relative(path: Path) -> Path:

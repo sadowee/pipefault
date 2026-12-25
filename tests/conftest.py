@@ -44,6 +44,12 @@ class Project:
 MakeProject = Callable[..., Project]
 
 
+@pytest.fixture(autouse=True)
+def _no_github_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Our own CI sets this, and tests must not write to the real summary."""
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
 @pytest.fixture
 def make_project(tmp_path: Path) -> MakeProject:
     def make(
