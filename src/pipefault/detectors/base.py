@@ -10,11 +10,18 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
 
 from pipefault.dtypes import dtype_name
-from pipefault.scenarios.base import Names
+from pipefault.errors import ConfigError
+from pipefault.scenarios.base import Names, require_columns
 from pipefault.scenarios.numeric import finite_values
 
 Threshold = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
+Share = Annotated[Threshold, Field(lt=1)]
+"""For an effect that cannot exceed 1. With 5, meant as 5%, a check would pass for ever."""
 Alpha = Annotated[float, Field(gt=0, lt=1, strict=True)]
+
+
+# The largest whole number up to which Float64 holds every one exactly.
+_LARGEST_EXACT = 2**53
 
 
 class Outcome(StrEnum):
@@ -30,8 +37,8 @@ class Sample:
     """How much of one column there was to compare."""
 
     rows: int
-    missing: int
-    """Null, and for numbers also NaN and infinity."""
+    missing: int | None
+    """Null, and for numbers also NaN and infinity. None if they were not counted."""
 
 
 @dataclass(frozen=True)
@@ -45,8 +52,8 @@ class Comparison:
     """The hypothesis, any bins, and how missing values were treated."""
     reference_rows: int
     current_rows: int
-    reference_missing: int
-    current_missing: int
+    reference_missing: int | None
+    current_missing: int | None
     effect: float | None = None
     """The size of the difference, which is compared with the threshold."""
     statistic: float | None = None
@@ -81,6 +88,10 @@ class DriftCheck(BaseModel):
         for side, frame in sides.items():
             if column not in frame.columns:
                 return f"column '{column}' is not in the {side}"
+        try:
+            require_columns(reference, (column,))
+        except ConfigError as error:  # a name that Polars reads as a pattern
+            return error.message
         for frame in sides.values():
             if _kind(frame.schema[column]) not in self.kinds:
                 return (
@@ -101,8 +112,17 @@ class DriftCheck(BaseModel):
         for side, frame in (("reference", reference), ("input", current)):
             if problem is None and frame.is_empty():
                 problem = f"the {side} has no rows"
+        if problem is None and any(_too_large(f[column]) for f in (reference, current)):
+            problem = f"column '{column}' has whole numbers too large to compare exactly"
         if problem is not None:
-            return not_compared(problem, Sample(reference.height, 0), Sample(current.height, 0))
+            sizes = (Sample(frame.height, None) for frame in (reference, current))
+            return not_compared(problem, *sizes)
+        if pl.Float32 in (reference.schema[column], current.schema[column]):
+            # 0.1 differs between Float32 and Float64, so the same numbers would look different.
+            reference, current = (
+                frame.with_columns(pl.col(column).cast(pl.Float32))
+                for frame in (reference, current)
+            )
         return self._compare(reference, current, column)
 
     def _compare(self, reference: pl.DataFrame, current: pl.DataFrame, column: str) -> Comparison:
@@ -173,6 +193,14 @@ def _sizes(reference: Sample, current: Sample) -> str:
     if reference.missing or current.missing:
         text += f", {reference.missing} and {current.missing} of them missing"
     return text
+
+
+def _too_large(values: pl.Series) -> bool:
+    if not values.dtype.is_integer() or values.null_count() == len(values):
+        return False
+    low: int = values.min()  # type: ignore[assignment]
+    high: int = values.max()  # type: ignore[assignment]
+    return low < -_LARGEST_EXACT or high > _LARGEST_EXACT
 
 
 def _kind(dtype: pl.DataType) -> str | None:

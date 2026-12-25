@@ -7,6 +7,8 @@ import pytest
 from pydantic import ValidationError
 
 from pipefault.detectors.base import Comparison, DriftCheck, Outcome, Sample, Threshold, decide
+from pipefault.detectors.ks import KS
+from pipefault.detectors.robust_zscore import RobustZScore
 
 
 class Gap(DriftCheck):
@@ -123,3 +125,53 @@ def test_the_command_starts_without_scipy_stats() -> None:
     )
 
     assert result.returncode == 0
+
+
+@pytest.mark.parametrize("name", ["*", "^x$"])
+def test_a_name_that_polars_reads_as_a_pattern_cannot_be_compared(name: str) -> None:
+    values = frame([1.0]).rename({"x": name})
+
+    result = KS(columns=(name,)).compare(values, values, name)
+
+    assert result.outcome is Outcome.NOT_COMPARED
+    assert "pattern" in result.message
+
+
+def test_missing_values_that_were_not_counted_are_not_reported_as_zero() -> None:
+    result = Gap(columns=("x",)).compare(frame([None], pl.Date), frame([None], pl.Date), "x")
+
+    assert (result.reference_rows, result.reference_missing, result.current_missing) == (
+        1,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("low", "dtype"), [(2**53, pl.Int64), (-(2**53) - 10, pl.Int64), (2**63, pl.UInt64)]
+)
+def test_whole_numbers_too_large_to_be_exact_are_not_compared(low: int, dtype: Any) -> None:
+    """As Float64, neighbouring values would become equal."""
+    large = frame([low, low + 1, low + 2], dtype)
+
+    for reference, current in ((large, frame([1, 2])), (frame([1, 2]), large)):
+        result = KS(columns=("x",)).compare(reference, current, "x")
+        assert result.outcome is Outcome.NOT_COMPARED
+        assert result.message == "column 'x' has whole numbers too large to compare exactly"
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_the_same_numbers_in_float32_and_float64_are_equal(swap: bool) -> None:
+    single = frame([0.1, 0.2, 0.7] * 50, pl.Float32)
+    double = frame([0.1, 0.2, 0.7] * 50, pl.Float64)
+
+    result = KS(columns=("x",)).compare(*((double, single) if swap else (single, double)), "x")
+
+    assert (result.outcome, result.effect) == (Outcome.NO_DRIFT, 0.0)
+
+
+@pytest.mark.parametrize("check", [KS, RobustZScore])
+def test_a_threshold_that_nothing_can_reach_is_refused(check: Any) -> None:
+    """5 for 5% would make the check pass for ever."""
+    with pytest.raises(ValidationError):
+        check(columns=("x",), threshold=1.0)

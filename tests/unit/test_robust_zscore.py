@@ -120,14 +120,14 @@ def test_missing_values_are_left_out_and_counted(missing: float | None) -> None:
 @pytest.mark.parametrize(
     ("reference", "current", "why", "missing"),
     [
-        ([], [1.0], "the reference has no rows", (0, 0)),
-        ([1.0], [], "the input has no rows", (0, 0)),
+        ([], [1.0], "the reference has no rows", (None, None)),
+        ([1.0], [], "the input has no rows", (None, None)),
         ([None, None], [1.0], "column 'x' has no finite values in the reference", (2, 0)),
         (REFERENCE, [None, None], "column 'x' has no finite values in the input", (0, 2)),
     ],
 )
 def test_nothing_to_compare(
-    reference: list[Any], current: list[Any], why: str, missing: tuple[int, int]
+    reference: list[Any], current: list[Any], why: str, missing: tuple[int | None, int | None]
 ) -> None:
     result = compare(reference, current)
 
@@ -194,3 +194,13 @@ def test_defaults_and_column_types() -> None:
 
     assert (check.type, check.threshold, check.cutoff) == ("robust_zscore", 0.01, 3.5)
     assert check.kinds == ("numbers",)
+
+
+def test_too_few_rows_to_show_the_increase_is_not_a_pass() -> None:
+    """One outlier in 99 rows is already more than 1%, so none says little."""
+    few = compare(REFERENCE, REFERENCE[:99])
+
+    assert few.outcome is Outcome.NOT_COMPARED
+    assert few.message == "99 values are too few to show an increase of 0.01 in the outlier share"
+    assert compare(REFERENCE, REFERENCE).outcome is Outcome.NO_DRIFT
+    assert compare(REFERENCE, REFERENCE[:99], threshold=0.02).outcome is Outcome.NO_DRIFT

@@ -63,6 +63,8 @@ def test_the_p_value_is_exact_up_to_1000_values(sizes: tuple[int, int], method: 
 
     expected = stats.ks_2samp(reference, current, method=method).pvalue
     assert result.p_value == pytest.approx(expected, rel=1e-12)
+    assert ("large-sample p-value" if method == "asymp" else "exact p-value") in result.method
+    assert "ties can hide drift" in result.method
 
 
 @pytest.mark.parametrize(
@@ -97,14 +99,14 @@ def test_missing_values_are_left_out_and_counted(missing: float | None) -> None:
 @pytest.mark.parametrize(
     ("reference", "current", "why", "missing"),
     [
-        ([], [1.0], "the reference has no rows", (0, 0)),
-        ([1.0], [], "the input has no rows", (0, 0)),
+        ([], [1.0], "the reference has no rows", (None, None)),
+        ([1.0], [], "the input has no rows", (None, None)),
         ([None, None], [1.0], "column 'x' has no finite values in the reference", (2, 0)),
         ([1.0], [None, float("nan")], "column 'x' has no finite values in the input", (0, 2)),
     ],
 )
 def test_nothing_to_compare(
-    reference: list[Any], current: list[Any], why: str, missing: tuple[int, int]
+    reference: list[Any], current: list[Any], why: str, missing: tuple[int | None, int | None]
 ) -> None:
     before, after = (pl.Series("x", v, dtype=pl.Float64).to_frame() for v in (reference, current))
 
@@ -165,3 +167,17 @@ def test_defaults_and_column_types() -> None:
     check = KS(columns=("x",))
 
     assert (check.type, check.threshold, check.kinds) == ("ks", 0.1, ("numbers",))
+
+
+def test_alpha_is_the_users() -> None:
+    result = compare([1, 2, 3, 4, 5], [6, 7, 8, 9, 10], alpha=0.001)
+
+    assert result.outcome is Outcome.NOT_ENOUGH_DATA
+
+
+@pytest.mark.parametrize("zeros", [300, 400])
+def test_rounding_does_not_decide_at_the_threshold(zeros: int) -> None:
+    """As floats, 0.4 - 0.3 is above 0.1 and 0.5 - 0.4 is below it."""
+    result = compare([0] * zeros + [1] * (1000 - zeros), [0] * (zeros + 100) + [1] * (900 - zeros))
+
+    assert (result.outcome, result.effect) == (Outcome.NO_DRIFT, 0.1)

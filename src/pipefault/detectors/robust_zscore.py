@@ -9,6 +9,7 @@ import polars as pl
 from pipefault.detectors.base import (
     Comparison,
     DriftCheck,
+    Share,
     Threshold,
     not_compared,
     present_values,
@@ -30,7 +31,7 @@ class RobustZScore(DriftCheck):
     kinds: ClassVar[tuple[str, ...]] = ("numbers",)
 
     type: Literal["robust_zscore"] = "robust_zscore"
-    threshold: Threshold = 0.01
+    threshold: Share = 0.01
     cutoff: Threshold = 3.5
 
     def _compare(self, reference: pl.DataFrame, current: pl.DataFrame, column: str) -> Comparison:
@@ -51,6 +52,12 @@ class RobustZScore(DriftCheck):
         limit = self.cutoff * _MAD_TO_STD * deviation
         a, b = (int(((values - median).abs() > limit).sum()) for values in (before, after))
         n, m = len(before), len(after)
+        if b == 0 and m * self.threshold < 1:  # a single outlier would already be above it
+            why = (
+                f"{m} values are too few to show an increase of {self.threshold:g} "
+                "in the outlier share"
+            )
+            return not_compared(why, reference_sample, current_sample)
         # Imported here because it takes half a second, and only drift checks need it.
         from scipy import stats
 
