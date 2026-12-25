@@ -87,10 +87,11 @@ def test_a_change_beside_a_very_common_value_is_noticed(check: Check, changed: f
     assert result.outcome is Outcome.DRIFT
 
 
-def test_a_new_number_between_a_few_known_ones_has_its_own_bin() -> None:
-    result = counted([1, 2, 3, 4] * 25, [2.5] * 100)
+def test_a_few_numbers_such_as_status_codes_are_each_a_category() -> None:
+    """Every quantile is 200, so quantile bins would not tell 404 from 500."""
+    result = counted([200] * 900 + [404] * 80 + [500] * 20, [200] * 900 + [404] * 20 + [500] * 80)
 
-    assert sides(result) == ([25, 25, 0, 25, 25], [0, 0, 100, 0, 0])
+    assert sides(result) == ([900, 80, 20], [900, 20, 80])
 
 
 def test_signed_zeros_are_one_category() -> None:
