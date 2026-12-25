@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from benchmarks import run
+from benchmarks.generate import CASES
 
 RESULTS = Path(__file__).parents[2] / "benchmarks" / "results"
-FILES = ["detection.csv", "latency.csv", "psi_rule.csv", "report.md"]
+FILES = ["detection.csv", "effects.csv", "latency.csv", "psi_rule.csv", "report.md"]
 
 
 def table(path: Path) -> list[dict[str, str]]:
@@ -32,7 +33,7 @@ def test_small_run_depends_on_the_seed_and_not_on_the_processes(tmp_path: Path) 
     assert sorted(one) == FILES
     assert contents(tmp_path / "four") == one
     other = contents(tmp_path / "other")
-    for name in FILES:
+    for name in ("detection.csv", "latency.csv", "psi_rule.csv"):  # effects need no random data
         assert other[name] != one[name], name
 
     rows = table(tmp_path / "one" / "detection.csv")
@@ -62,6 +63,29 @@ def test_committed_psi_cells_can_be_made_again(rows: int) -> None:
     committed = {row["rows"]: row for row in table(RESULTS / "psi_rule.csv")}
     assert committed[str(rows)]["trials"] == "4000"
     assert run.psi_row(0, rows, 4000) == committed[str(rows)]
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_committed_detection_cells_can_be_made_again(case: str) -> None:
+    """At 50 rows, with every detector. A new default setting makes the results out of date."""
+    committed = [
+        r for r in table(RESULTS / "detection.csv") if (r["case"], r["rows"]) == (case, "50")
+    ]
+    counts = run.detection_cell(0, case, 50, 1000)
+    assert {row["detector"] for row in committed} == set(counts)
+    for row in committed:
+        found = counts[row["detector"]]
+        assert row["trials"] == "1000"
+        assert int(row["alarms"]) == found["drift"]
+        assert int(row["not_enough_data"]) == found["not_enough_data"]
+        assert int(row["not_compared"]) == found["not_compared"]
+
+
+def test_a_committed_latency_cell_can_be_made_again() -> None:
+    case = "mean_shift_medium"
+    committed = [row for row in table(RESULTS / "latency.csv") if row["case"] == case]
+    assert run.latency_rows({case: run.latency_cell(0, case, 500)}, 500) == committed
+    assert any(int(row["early_alarm"]) > 0 for row in committed)
 
 
 def test_committed_false_alarm_rates_are_at_most_two_percent() -> None:

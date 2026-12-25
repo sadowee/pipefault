@@ -49,9 +49,53 @@ Each comparison is between a fresh reference sample and a fresh current sample o
 - `ks` is scored on number cases only. `robust_zscore` is scored only on `outliers` against `none`.
 - `ks` and `robust_zscore` leave missing values out, by design. `psi` and `jensen_shannon` count them. So `ks` is not expected to see the `missing` case.
 
+## How large each change is
+
+The effect of each change as each detector measures it, worked out from the distributions without sampling. Read this before the alarm rates:
+
+<!-- benchmark: effects -->
+| Case | `psi` | `jensen_shannon` | `ks` | `robust_zscore` |
+| --- | --- | --- | --- | --- |
+| Threshold | 0.2 | 0.04 | 0.1 | 0.01 |
+| mean_shift_small | 0.0598 | 0.0107 | 0.0995 | not scored |
+| mean_shift_medium | 0.2377 | 0.0419 | 0.1974 | not scored |
+| variance_shift | 0.1935 | 0.0344 | 0.0968 | not scored |
+| outliers | 0.0060 | 0.0011 | 0.0250 | 0.0500 |
+| missing | no limit | 0.0519 | 0.0000 | not scored |
+| new_category | no limit | 0.0255 | not scored | not scored |
+| imbalance | 0.0979 | 0.0176 | not scored | not scored |
+| missing_categories | no limit | 0.0519 | not scored | not scored |
+<!-- end benchmark: effects -->
+
+- **Above the threshold, the alarm rate tends to 100% as rows grow. Below it, to 0%.** So more rows can lower an alarm rate.
+- **Close to the threshold, the rate depends strongly on the number of rows.** An alarm is then partly luck, not a sign that the detector suits the change.
+- **The rates do not rank the detectors.** They mostly show how the default thresholds relate to these particular changes.
+- **An effect near zero means the detector cannot see that change.** Its alarms, and its detections under Latency, are then false alarms.
+- **"No limit" for `psi`** means the change fills a bin that is empty in the reference. Only the 0.5 added to every bin keeps PSI finite, so it keeps rising with the rows.
+- With few rows, the new category in `new_category` is usually counted together with other rare ones, so the detectors hardly see it.
+
 ## Detection
 
-1,000 trials for each case and size. The alarm rate is the false-positive rate for the unchanged cases (`none`, `none_categories`) and the true-positive rate for the others. Intervals are 95% Wilson intervals. Precision and F1 assume one changed comparison for every unchanged one; with fewer changes, precision is lower. "Undefined" means there were no alarms to judge.
+1,000 trials for each case and size. The alarm rate is the false-positive rate for the unchanged cases (`none`, `none_categories`) and the true-positive rate for the others. Intervals are 95% Wilson intervals. Precision and F1 assume one changed comparison for every unchanged one; with fewer changes, precision is lower. "Undefined" means there were no alarms to judge, and with few alarms both are mostly noise.
+
+`jensen_shannon` takes its p-value from the chi-square test of `psi`. With few rows that test decides for both, so their alarm rates are then the same.
+
+Alarm rates with 1,000 rows a side:
+
+<!-- benchmark: summary -->
+| Case | `psi` | `jensen_shannon` | `ks` | `robust_zscore` |
+| --- | --- | --- | --- | --- |
+| none | 0.0% | 0.0% | 0.0% | 0.0% |
+| mean_shift_small | 0.0% | 0.0% | 79.1% | not scored |
+| mean_shift_medium | 88.5% | 74.2% | 100.0% | not scored |
+| variance_shift | 57.3% | 34.6% | 90.6% | not scored |
+| outliers | 0.0% | 0.0% | 0.0% | 100.0% |
+| missing | 100.0% | 99.9% | 0.0% | not scored |
+| none_categories | 0.0% | 0.0% | not scored | not scored |
+| new_category | 86.1% | 0.0% | not scored | not scored |
+| imbalance | 0.1% | 0.0% | not scored | not scored |
+| missing_categories | 100.0% | 99.3% | not scored | not scored |
+<!-- end benchmark: summary -->
 
 ### psi
 
@@ -59,65 +103,65 @@ Each comparison is between a fresh reference sample and a fresh current sample o
 | Case | Rows a side | Alarm rate (95% interval) | Not enough data | Not compared | Precision | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
 | none | 50 | 0.2% (0.1 to 0.7) | 74.8% | 0.0% | - | - |
-| mean_shift_small | 50 | 1.3% (0.8 to 2.2) | 82.1% | 0.0% | 0.8667 | 0.0256 |
-| mean_shift_medium | 50 | 6.2% (4.9 to 7.9) | 89.8% | 0.0% | 0.9688 | 0.1165 |
-| variance_shift | 50 | 5.1% (3.9 to 6.6) | 88.9% | 0.0% | 0.9623 | 0.0969 |
-| outliers | 50 | 0.2% (0.1 to 0.7) | 75.5% | 0.0% | 0.5000 | 0.0040 |
-| missing | 50 | 4.7% (3.5 to 6.2) | 94.0% | 0.0% | 0.9592 | 0.0896 |
+| mean_shift_small | 50 | 1.3% (0.8 to 2.2) | 82.1% | 0.0% | 0.87 | 0.03 |
+| mean_shift_medium | 50 | 6.2% (4.9 to 7.9) | 89.8% | 0.0% | 0.97 | 0.12 |
+| variance_shift | 50 | 5.1% (3.9 to 6.6) | 88.9% | 0.0% | 0.96 | 0.10 |
+| outliers | 50 | 0.2% (0.1 to 0.7) | 75.5% | 0.0% | 0.50 | 0.00 |
+| missing | 50 | 4.7% (3.5 to 6.2) | 94.0% | 0.0% | 0.96 | 0.09 |
 | none_categories | 50 | 0.9% (0.5 to 1.7) | 18.2% | 0.0% | - | - |
-| new_category | 50 | 2.0% (1.3 to 3.1) | 24.8% | 0.0% | 0.6897 | 0.0389 |
-| imbalance | 50 | 6.0% (4.7 to 7.6) | 40.4% | 0.0% | 0.8696 | 0.1123 |
-| missing_categories | 50 | 14.4% (12.4 to 16.7) | 69.6% | 0.0% | 0.9412 | 0.2498 |
+| new_category | 50 | 2.0% (1.3 to 3.1) | 24.8% | 0.0% | 0.69 | 0.04 |
+| imbalance | 50 | 6.0% (4.7 to 7.6) | 40.4% | 0.0% | 0.87 | 0.11 |
+| missing_categories | 50 | 14.4% (12.4 to 16.7) | 69.6% | 0.0% | 0.94 | 0.25 |
 | none | 100 | 0.9% (0.5 to 1.7) | 28.8% | 0.0% | - | - |
-| mean_shift_small | 100 | 5.3% (4.1 to 6.9) | 52.0% | 0.0% | 0.8548 | 0.0998 |
-| mean_shift_medium | 100 | 36.4% (33.5 to 39.4) | 56.2% | 0.0% | 0.9759 | 0.5302 |
-| variance_shift | 100 | 25.2% (22.6 to 28.0) | 61.5% | 0.0% | 0.9655 | 0.3997 |
-| outliers | 100 | 1.2% (0.7 to 2.1) | 33.2% | 0.0% | 0.5714 | 0.0235 |
-| missing | 100 | 46.4% (43.3 to 49.5) | 52.5% | 0.0% | 0.9810 | 0.6300 |
+| mean_shift_small | 100 | 5.3% (4.1 to 6.9) | 52.0% | 0.0% | 0.85 | 0.10 |
+| mean_shift_medium | 100 | 36.4% (33.5 to 39.4) | 56.2% | 0.0% | 0.98 | 0.53 |
+| variance_shift | 100 | 25.2% (22.6 to 28.0) | 61.5% | 0.0% | 0.97 | 0.40 |
+| outliers | 100 | 1.2% (0.7 to 2.1) | 33.2% | 0.0% | 0.57 | 0.02 |
+| missing | 100 | 46.4% (43.3 to 49.5) | 52.5% | 0.0% | 0.98 | 0.63 |
 | none_categories | 100 | 1.4% (0.8 to 2.3) | 3.4% | 0.0% | - | - |
-| new_category | 100 | 10.3% (8.6 to 12.3) | 18.1% | 0.0% | 0.8803 | 0.1844 |
-| imbalance | 100 | 16.7% (14.5 to 19.1) | 15.9% | 0.0% | 0.9227 | 0.2828 |
-| missing_categories | 100 | 70.1% (67.2 to 72.9) | 23.0% | 0.0% | 0.9804 | 0.8175 |
+| new_category | 100 | 10.3% (8.6 to 12.3) | 18.1% | 0.0% | 0.88 | 0.18 |
+| imbalance | 100 | 16.7% (14.5 to 19.1) | 15.9% | 0.0% | 0.92 | 0.28 |
+| missing_categories | 100 | 70.1% (67.2 to 72.9) | 23.0% | 0.0% | 0.98 | 0.82 |
 | none | 200 | 1.2% (0.7 to 2.1) | 0.5% | 0.0% | - | - |
-| mean_shift_small | 200 | 13.4% (11.4 to 15.7) | 4.5% | 0.0% | 0.9178 | 0.2339 |
-| mean_shift_medium | 200 | 83.9% (81.5 to 86.1) | 4.7% | 0.0% | 0.9859 | 0.9065 |
-| variance_shift | 200 | 72.3% (69.4 to 75.0) | 6.7% | 0.0% | 0.9837 | 0.8334 |
-| outliers | 200 | 1.9% (1.2 to 2.9) | 1.8% | 0.0% | 0.6129 | 0.0369 |
-| missing | 200 | 99.1% (98.3 to 99.5) | 0.6% | 0.0% | 0.9880 | 0.9895 |
+| mean_shift_small | 200 | 13.4% (11.4 to 15.7) | 4.5% | 0.0% | 0.92 | 0.23 |
+| mean_shift_medium | 200 | 83.9% (81.5 to 86.1) | 4.7% | 0.0% | 0.99 | 0.91 |
+| variance_shift | 200 | 72.3% (69.4 to 75.0) | 6.7% | 0.0% | 0.98 | 0.83 |
+| outliers | 200 | 1.9% (1.2 to 2.9) | 1.8% | 0.0% | 0.61 | 0.04 |
+| missing | 200 | 99.1% (98.3 to 99.5) | 0.6% | 0.0% | 0.99 | 0.99 |
 | none_categories | 200 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| new_category | 200 | 42.0% (39.0 to 45.1) | 0.0% | 0.0% | 1.0000 | 0.5915 |
-| imbalance | 200 | 16.0% (13.9 to 18.4) | 0.0% | 0.0% | 1.0000 | 0.2759 |
-| missing_categories | 200 | 98.9% (98.0 to 99.4) | 0.0% | 0.0% | 1.0000 | 0.9945 |
+| new_category | 200 | 42.0% (39.0 to 45.1) | 0.0% | 0.0% | 1.00 | 0.59 |
+| imbalance | 200 | 16.0% (13.9 to 18.4) | 0.0% | 0.0% | 1.00 | 0.28 |
+| missing_categories | 200 | 98.9% (98.0 to 99.4) | 0.0% | 0.0% | 1.00 | 0.99 |
 | none | 500 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| mean_shift_small | 500 | 0.4% (0.2 to 1.0) | 0.0% | 0.0% | 1.0000 | 0.0080 |
-| mean_shift_medium | 500 | 86.7% (84.5 to 88.7) | 0.0% | 0.0% | 1.0000 | 0.9288 |
-| variance_shift | 500 | 70.0% (67.1 to 72.8) | 0.0% | 0.0% | 1.0000 | 0.8235 |
+| mean_shift_small | 500 | 0.4% (0.2 to 1.0) | 0.0% | 0.0% | 1.00 | 0.01 |
+| mean_shift_medium | 500 | 86.7% (84.5 to 88.7) | 0.0% | 0.0% | 1.00 | 0.93 |
+| variance_shift | 500 | 70.0% (67.1 to 72.8) | 0.0% | 0.0% | 1.00 | 0.82 |
 | outliers | 500 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing | 500 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| missing | 500 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none_categories | 500 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| new_category | 500 | 59.2% (56.1 to 62.2) | 0.0% | 0.0% | 1.0000 | 0.7437 |
-| imbalance | 500 | 3.0% (2.1 to 4.2) | 0.0% | 0.0% | 1.0000 | 0.0583 |
-| missing_categories | 500 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| new_category | 500 | 59.2% (56.1 to 62.2) | 0.0% | 0.0% | 1.00 | 0.74 |
+| imbalance | 500 | 3.0% (2.1 to 4.2) | 0.0% | 0.0% | 1.00 | 0.06 |
+| missing_categories | 500 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
 | mean_shift_small | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| mean_shift_medium | 1000 | 88.5% (86.4 to 90.3) | 0.0% | 0.0% | 1.0000 | 0.9390 |
-| variance_shift | 1000 | 57.3% (54.2 to 60.3) | 0.0% | 0.0% | 1.0000 | 0.7285 |
+| mean_shift_medium | 1000 | 88.5% (86.4 to 90.3) | 0.0% | 0.0% | 1.00 | 0.94 |
+| variance_shift | 1000 | 57.3% (54.2 to 60.3) | 0.0% | 0.0% | 1.00 | 0.73 |
 | outliers | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| missing | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none_categories | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| new_category | 1000 | 86.1% (83.8 to 88.1) | 0.0% | 0.0% | 1.0000 | 0.9253 |
-| imbalance | 1000 | 0.1% (0.0 to 0.6) | 0.0% | 0.0% | 1.0000 | 0.0020 |
-| missing_categories | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| new_category | 1000 | 86.1% (83.8 to 88.1) | 0.0% | 0.0% | 1.00 | 0.93 |
+| imbalance | 1000 | 0.1% (0.0 to 0.6) | 0.0% | 0.0% | 1.00 | 0.00 |
+| missing_categories | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
 | mean_shift_small | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| mean_shift_medium | 5000 | 98.4% (97.4 to 99.0) | 0.0% | 0.0% | 1.0000 | 0.9919 |
-| variance_shift | 5000 | 41.8% (38.8 to 44.9) | 0.0% | 0.0% | 1.0000 | 0.5896 |
+| mean_shift_medium | 5000 | 98.4% (97.4 to 99.0) | 0.0% | 0.0% | 1.00 | 0.99 |
+| variance_shift | 5000 | 41.8% (38.8 to 44.9) | 0.0% | 0.0% | 1.00 | 0.59 |
 | outliers | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| missing | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none_categories | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| new_category | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| new_category | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | imbalance | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing_categories | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| missing_categories | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 <!-- end benchmark: detection psi -->
 
 ### jensen_shannon
@@ -126,65 +170,65 @@ Each comparison is between a fresh reference sample and a fresh current sample o
 | Case | Rows a side | Alarm rate (95% interval) | Not enough data | Not compared | Precision | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
 | none | 50 | 0.2% (0.1 to 0.7) | 79.2% | 0.0% | - | - |
-| mean_shift_small | 50 | 1.3% (0.8 to 2.2) | 86.2% | 0.0% | 0.8667 | 0.0256 |
-| mean_shift_medium | 50 | 6.2% (4.9 to 7.9) | 90.5% | 0.0% | 0.9688 | 0.1165 |
-| variance_shift | 50 | 5.1% (3.9 to 6.6) | 91.2% | 0.0% | 0.9623 | 0.0969 |
-| outliers | 50 | 0.2% (0.1 to 0.7) | 80.4% | 0.0% | 0.5000 | 0.0040 |
-| missing | 50 | 4.7% (3.5 to 6.2) | 94.8% | 0.0% | 0.9592 | 0.0896 |
+| mean_shift_small | 50 | 1.3% (0.8 to 2.2) | 86.2% | 0.0% | 0.87 | 0.03 |
+| mean_shift_medium | 50 | 6.2% (4.9 to 7.9) | 90.5% | 0.0% | 0.97 | 0.12 |
+| variance_shift | 50 | 5.1% (3.9 to 6.6) | 91.2% | 0.0% | 0.96 | 0.10 |
+| outliers | 50 | 0.2% (0.1 to 0.7) | 80.4% | 0.0% | 0.50 | 0.00 |
+| missing | 50 | 4.7% (3.5 to 6.2) | 94.8% | 0.0% | 0.96 | 0.09 |
 | none_categories | 50 | 0.9% (0.5 to 1.7) | 18.1% | 0.0% | - | - |
-| new_category | 50 | 2.0% (1.3 to 3.1) | 24.7% | 0.0% | 0.6897 | 0.0389 |
-| imbalance | 50 | 6.0% (4.7 to 7.6) | 39.7% | 0.0% | 0.8696 | 0.1123 |
-| missing_categories | 50 | 14.4% (12.4 to 16.7) | 76.9% | 0.0% | 0.9412 | 0.2498 |
+| new_category | 50 | 2.0% (1.3 to 3.1) | 24.7% | 0.0% | 0.69 | 0.04 |
+| imbalance | 50 | 6.0% (4.7 to 7.6) | 39.7% | 0.0% | 0.87 | 0.11 |
+| missing_categories | 50 | 14.4% (12.4 to 16.7) | 76.9% | 0.0% | 0.94 | 0.25 |
 | none | 100 | 0.9% (0.5 to 1.7) | 26.7% | 0.0% | - | - |
-| mean_shift_small | 100 | 5.3% (4.1 to 6.9) | 50.5% | 0.0% | 0.8548 | 0.0998 |
-| mean_shift_medium | 100 | 36.4% (33.5 to 39.4) | 55.6% | 0.0% | 0.9759 | 0.5302 |
-| variance_shift | 100 | 25.2% (22.6 to 28.0) | 60.5% | 0.0% | 0.9655 | 0.3997 |
-| outliers | 100 | 1.2% (0.7 to 2.1) | 31.3% | 0.0% | 0.5714 | 0.0235 |
-| missing | 100 | 46.4% (43.3 to 49.5) | 52.7% | 0.0% | 0.9810 | 0.6300 |
+| mean_shift_small | 100 | 5.3% (4.1 to 6.9) | 50.5% | 0.0% | 0.85 | 0.10 |
+| mean_shift_medium | 100 | 36.4% (33.5 to 39.4) | 55.6% | 0.0% | 0.98 | 0.53 |
+| variance_shift | 100 | 25.2% (22.6 to 28.0) | 60.5% | 0.0% | 0.97 | 0.40 |
+| outliers | 100 | 1.2% (0.7 to 2.1) | 31.3% | 0.0% | 0.57 | 0.02 |
+| missing | 100 | 46.4% (43.3 to 49.5) | 52.7% | 0.0% | 0.98 | 0.63 |
 | none_categories | 100 | 1.4% (0.8 to 2.3) | 2.1% | 0.0% | - | - |
-| new_category | 100 | 10.3% (8.6 to 12.3) | 17.8% | 0.0% | 0.8803 | 0.1844 |
-| imbalance | 100 | 16.7% (14.5 to 19.1) | 12.3% | 0.0% | 0.9227 | 0.2828 |
-| missing_categories | 100 | 70.1% (67.2 to 72.9) | 22.2% | 0.0% | 0.9804 | 0.8175 |
+| new_category | 100 | 10.3% (8.6 to 12.3) | 17.8% | 0.0% | 0.88 | 0.18 |
+| imbalance | 100 | 16.7% (14.5 to 19.1) | 12.3% | 0.0% | 0.92 | 0.28 |
+| missing_categories | 100 | 70.1% (67.2 to 72.9) | 22.2% | 0.0% | 0.98 | 0.82 |
 | none | 200 | 1.1% (0.6 to 2.0) | 0.1% | 0.0% | - | - |
-| mean_shift_small | 200 | 13.4% (11.4 to 15.7) | 0.3% | 0.0% | 0.9241 | 0.2341 |
-| mean_shift_medium | 200 | 83.7% (81.3 to 85.9) | 0.4% | 0.0% | 0.9870 | 0.9058 |
-| variance_shift | 200 | 72.3% (69.4 to 75.0) | 0.7% | 0.0% | 0.9850 | 0.8339 |
-| outliers | 200 | 1.8% (1.1 to 2.8) | 0.1% | 0.0% | 0.6207 | 0.0350 |
-| missing | 200 | 98.8% (97.9 to 99.3) | 0.1% | 0.0% | 0.9890 | 0.9885 |
+| mean_shift_small | 200 | 13.4% (11.4 to 15.7) | 0.3% | 0.0% | 0.92 | 0.23 |
+| mean_shift_medium | 200 | 83.7% (81.3 to 85.9) | 0.4% | 0.0% | 0.99 | 0.91 |
+| variance_shift | 200 | 72.3% (69.4 to 75.0) | 0.7% | 0.0% | 0.98 | 0.83 |
+| outliers | 200 | 1.8% (1.1 to 2.8) | 0.1% | 0.0% | 0.62 | 0.04 |
+| missing | 200 | 98.8% (97.9 to 99.3) | 0.1% | 0.0% | 0.99 | 0.99 |
 | none_categories | 200 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| new_category | 200 | 20.3% (17.9 to 22.9) | 0.0% | 0.0% | 1.0000 | 0.3375 |
-| imbalance | 200 | 11.3% (9.5 to 13.4) | 0.0% | 0.0% | 1.0000 | 0.2031 |
-| missing_categories | 200 | 93.8% (92.1 to 95.1) | 0.0% | 0.0% | 1.0000 | 0.9680 |
+| new_category | 200 | 20.3% (17.9 to 22.9) | 0.0% | 0.0% | 1.00 | 0.34 |
+| imbalance | 200 | 11.3% (9.5 to 13.4) | 0.0% | 0.0% | 1.00 | 0.20 |
+| missing_categories | 200 | 93.8% (92.1 to 95.1) | 0.0% | 0.0% | 1.00 | 0.97 |
 | none | 500 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| mean_shift_small | 500 | 0.1% (0.0 to 0.6) | 0.0% | 0.0% | 1.0000 | 0.0020 |
-| mean_shift_medium | 500 | 76.2% (73.5 to 78.7) | 0.0% | 0.0% | 1.0000 | 0.8649 |
-| variance_shift | 500 | 52.2% (49.1 to 55.3) | 0.0% | 0.0% | 1.0000 | 0.6859 |
+| mean_shift_small | 500 | 0.1% (0.0 to 0.6) | 0.0% | 0.0% | 1.00 | 0.00 |
+| mean_shift_medium | 500 | 76.2% (73.5 to 78.7) | 0.0% | 0.0% | 1.00 | 0.86 |
+| variance_shift | 500 | 52.2% (49.1 to 55.3) | 0.0% | 0.0% | 1.00 | 0.69 |
 | outliers | 500 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing | 500 | 98.6% (97.7 to 99.2) | 0.0% | 0.0% | 1.0000 | 0.9930 |
+| missing | 500 | 98.6% (97.7 to 99.2) | 0.0% | 0.0% | 1.00 | 0.99 |
 | none_categories | 500 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| new_category | 500 | 1.8% (1.1 to 2.8) | 0.0% | 0.0% | 1.0000 | 0.0354 |
-| imbalance | 500 | 0.8% (0.4 to 1.6) | 0.0% | 0.0% | 1.0000 | 0.0159 |
-| missing_categories | 500 | 98.4% (97.4 to 99.0) | 0.0% | 0.0% | 1.0000 | 0.9919 |
+| new_category | 500 | 1.8% (1.1 to 2.8) | 0.0% | 0.0% | 1.00 | 0.04 |
+| imbalance | 500 | 0.8% (0.4 to 1.6) | 0.0% | 0.0% | 1.00 | 0.02 |
+| missing_categories | 500 | 98.4% (97.4 to 99.0) | 0.0% | 0.0% | 1.00 | 0.99 |
 | none | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
 | mean_shift_small | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| mean_shift_medium | 1000 | 74.2% (71.4 to 76.8) | 0.0% | 0.0% | 1.0000 | 0.8519 |
-| variance_shift | 1000 | 34.6% (31.7 to 37.6) | 0.0% | 0.0% | 1.0000 | 0.5141 |
+| mean_shift_medium | 1000 | 74.2% (71.4 to 76.8) | 0.0% | 0.0% | 1.00 | 0.85 |
+| variance_shift | 1000 | 34.6% (31.7 to 37.6) | 0.0% | 0.0% | 1.00 | 0.51 |
 | outliers | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing | 1000 | 99.9% (99.4 to 100.0) | 0.0% | 0.0% | 1.0000 | 0.9995 |
+| missing | 1000 | 99.9% (99.4 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none_categories | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
 | new_category | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
 | imbalance | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing_categories | 1000 | 99.3% (98.6 to 99.7) | 0.0% | 0.0% | 1.0000 | 0.9965 |
+| missing_categories | 1000 | 99.3% (98.6 to 99.7) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
 | mean_shift_small | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| mean_shift_medium | 5000 | 77.5% (74.8 to 80.0) | 0.0% | 0.0% | 1.0000 | 0.8732 |
-| variance_shift | 5000 | 4.6% (3.5 to 6.1) | 0.0% | 0.0% | 1.0000 | 0.0880 |
+| mean_shift_medium | 5000 | 77.5% (74.8 to 80.0) | 0.0% | 0.0% | 1.00 | 0.87 |
+| variance_shift | 5000 | 4.6% (3.5 to 6.1) | 0.0% | 0.0% | 1.00 | 0.09 |
 | outliers | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| missing | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none_categories | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
 | new_category | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
 | imbalance | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
-| missing_categories | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| missing_categories | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 <!-- end benchmark: detection jensen_shannon -->
 
 ### ks
@@ -193,39 +237,39 @@ Each comparison is between a fresh reference sample and a fresh current sample o
 | Case | Rows a side | Alarm rate (95% interval) | Not enough data | Not compared | Precision | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
 | none | 50 | 0.7% (0.3 to 1.4) | 86.3% | 0.0% | - | - |
-| mean_shift_small | 50 | 3.2% (2.3 to 4.5) | 90.8% | 0.0% | 0.8205 | 0.0616 |
-| mean_shift_medium | 50 | 26.2% (23.6 to 29.0) | 73.1% | 0.0% | 0.9740 | 0.4129 |
-| variance_shift | 50 | 1.7% (1.1 to 2.7) | 96.7% | 0.0% | 0.7083 | 0.0332 |
-| outliers | 50 | 0.7% (0.3 to 1.4) | 88.1% | 0.0% | 0.5000 | 0.0138 |
-| missing | 50 | 1.5% (0.9 to 2.5) | 92.0% | 0.0% | 0.6818 | 0.0294 |
+| mean_shift_small | 50 | 3.2% (2.3 to 4.5) | 90.8% | 0.0% | 0.82 | 0.06 |
+| mean_shift_medium | 50 | 26.2% (23.6 to 29.0) | 73.1% | 0.0% | 0.97 | 0.41 |
+| variance_shift | 50 | 1.7% (1.1 to 2.7) | 96.7% | 0.0% | 0.71 | 0.03 |
+| outliers | 50 | 0.7% (0.3 to 1.4) | 88.1% | 0.0% | 0.50 | 0.01 |
+| missing | 50 | 1.5% (0.9 to 2.5) | 92.0% | 0.0% | 0.68 | 0.03 |
 | none | 100 | 0.9% (0.5 to 1.7) | 58.5% | 0.0% | - | - |
-| mean_shift_small | 100 | 15.2% (13.1 to 17.6) | 72.3% | 0.0% | 0.9441 | 0.2618 |
-| mean_shift_medium | 100 | 68.2% (65.2 to 71.0) | 31.7% | 0.0% | 0.9870 | 0.8066 |
-| variance_shift | 100 | 9.5% (7.8 to 11.5) | 87.8% | 0.0% | 0.9135 | 0.1721 |
-| outliers | 100 | 1.1% (0.6 to 2.0) | 63.4% | 0.0% | 0.5500 | 0.0216 |
-| missing | 100 | 0.7% (0.3 to 1.4) | 67.7% | 0.0% | 0.4375 | 0.0138 |
+| mean_shift_small | 100 | 15.2% (13.1 to 17.6) | 72.3% | 0.0% | 0.94 | 0.26 |
+| mean_shift_medium | 100 | 68.2% (65.2 to 71.0) | 31.7% | 0.0% | 0.99 | 0.81 |
+| variance_shift | 100 | 9.5% (7.8 to 11.5) | 87.8% | 0.0% | 0.91 | 0.17 |
+| outliers | 100 | 1.1% (0.6 to 2.0) | 63.4% | 0.0% | 0.55 | 0.02 |
+| missing | 100 | 0.7% (0.3 to 1.4) | 67.7% | 0.0% | 0.44 | 0.01 |
 | none | 200 | 0.8% (0.4 to 1.6) | 20.0% | 0.0% | - | - |
-| mean_shift_small | 200 | 31.6% (28.8 to 34.5) | 50.6% | 0.0% | 0.9753 | 0.4773 |
-| mean_shift_medium | 200 | 95.9% (94.5 to 97.0) | 3.9% | 0.0% | 0.9917 | 0.9751 |
-| variance_shift | 200 | 25.4% (22.8 to 28.2) | 70.2% | 0.0% | 0.9695 | 0.4025 |
-| outliers | 200 | 1.5% (0.9 to 2.5) | 27.2% | 0.0% | 0.6522 | 0.0293 |
-| missing | 200 | 1.5% (0.9 to 2.5) | 27.4% | 0.0% | 0.6522 | 0.0293 |
+| mean_shift_small | 200 | 31.6% (28.8 to 34.5) | 50.6% | 0.0% | 0.98 | 0.48 |
+| mean_shift_medium | 200 | 95.9% (94.5 to 97.0) | 3.9% | 0.0% | 0.99 | 0.98 |
+| variance_shift | 200 | 25.4% (22.8 to 28.2) | 70.2% | 0.0% | 0.97 | 0.40 |
+| outliers | 200 | 1.5% (0.9 to 2.5) | 27.2% | 0.0% | 0.65 | 0.03 |
+| missing | 200 | 1.5% (0.9 to 2.5) | 27.4% | 0.0% | 0.65 | 0.03 |
 | none | 500 | 1.0% (0.5 to 1.8) | 0.2% | 0.0% | - | - |
-| mean_shift_small | 500 | 76.0% (73.3 to 78.5) | 2.0% | 0.0% | 0.9870 | 0.8588 |
-| mean_shift_medium | 500 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 0.9901 | 0.9950 |
-| variance_shift | 500 | 92.6% (90.8 to 94.1) | 1.7% | 0.0% | 0.9893 | 0.9566 |
-| outliers | 500 | 1.5% (0.9 to 2.5) | 0.2% | 0.0% | 0.6000 | 0.0293 |
-| missing | 500 | 1.0% (0.5 to 1.8) | 0.7% | 0.0% | 0.5000 | 0.0196 |
+| mean_shift_small | 500 | 76.0% (73.3 to 78.5) | 2.0% | 0.0% | 0.99 | 0.86 |
+| mean_shift_medium | 500 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 0.99 | 0.99 |
+| variance_shift | 500 | 92.6% (90.8 to 94.1) | 1.7% | 0.0% | 0.99 | 0.96 |
+| outliers | 500 | 1.5% (0.9 to 2.5) | 0.2% | 0.0% | 0.60 | 0.03 |
+| missing | 500 | 1.0% (0.5 to 1.8) | 0.7% | 0.0% | 0.50 | 0.02 |
 | none | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| mean_shift_small | 1000 | 79.1% (76.5 to 81.5) | 0.0% | 0.0% | 1.0000 | 0.8833 |
-| mean_shift_medium | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
-| variance_shift | 1000 | 90.6% (88.6 to 92.3) | 0.0% | 0.0% | 1.0000 | 0.9507 |
+| mean_shift_small | 1000 | 79.1% (76.5 to 81.5) | 0.0% | 0.0% | 1.00 | 0.88 |
+| mean_shift_medium | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
+| variance_shift | 1000 | 90.6% (88.6 to 92.3) | 0.0% | 0.0% | 1.00 | 0.95 |
 | outliers | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
 | missing | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
 | none | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| mean_shift_small | 5000 | 71.1% (68.2 to 73.8) | 0.0% | 0.0% | 1.0000 | 0.8311 |
-| mean_shift_medium | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
-| variance_shift | 5000 | 79.6% (77.0 to 82.0) | 0.0% | 0.0% | 1.0000 | 0.8864 |
+| mean_shift_small | 5000 | 71.1% (68.2 to 73.8) | 0.0% | 0.0% | 1.00 | 0.83 |
+| mean_shift_medium | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
+| variance_shift | 5000 | 79.6% (77.0 to 82.0) | 0.0% | 0.0% | 1.00 | 0.89 |
 | outliers | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
 | missing | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | undefined | undefined |
 <!-- end benchmark: detection ks -->
@@ -236,17 +280,17 @@ Each comparison is between a fresh reference sample and a fresh current sample o
 | Case | Rows a side | Alarm rate (95% interval) | Not enough data | Not compared | Precision | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
 | none | 50 | 0.0% (0.0 to 0.4) | 8.7% | 89.4% | - | - |
-| outliers | 50 | 1.5% (0.9 to 2.5) | 90.1% | 5.9% | 1.0000 | 0.0296 |
+| outliers | 50 | 1.5% (0.9 to 2.5) | 90.1% | 5.9% | 1.00 | 0.03 |
 | none | 100 | 0.0% (0.0 to 0.4) | 1.4% | 0.0% | - | - |
-| outliers | 100 | 23.3% (20.8 to 26.0) | 71.0% | 0.0% | 1.0000 | 0.3779 |
+| outliers | 100 | 23.3% (20.8 to 26.0) | 71.0% | 0.0% | 1.00 | 0.38 |
 | none | 200 | 0.0% (0.0 to 0.4) | 0.1% | 0.0% | - | - |
-| outliers | 200 | 85.2% (82.9 to 87.3) | 14.6% | 0.0% | 1.0000 | 0.9201 |
+| outliers | 200 | 85.2% (82.9 to 87.3) | 14.6% | 0.0% | 1.00 | 0.92 |
 | none | 500 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| outliers | 500 | 99.9% (99.4 to 100.0) | 0.1% | 0.0% | 1.0000 | 0.9995 |
+| outliers | 500 | 99.9% (99.4 to 100.0) | 0.1% | 0.0% | 1.00 | 1.00 |
 | none | 1000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| outliers | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| outliers | 1000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 | none | 5000 | 0.0% (0.0 to 0.4) | 0.0% | 0.0% | - | - |
-| outliers | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.0000 | 1.0000 |
+| outliers | 5000 | 100.0% (99.6 to 100.0) | 0.0% | 0.0% | 1.00 | 1.00 |
 <!-- end benchmark: detection robust_zscore -->
 
 ## The usual PSI rule on unchanged data

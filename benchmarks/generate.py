@@ -19,9 +19,12 @@ class Case:
     changed: str
     draw: Callable[[np.random.Generator, int], pl.Series]
     """One sample of so many rows. Each row is drawn on its own, so shares vary by chance."""
+    how: dict[str, Any]
+    """The settings behind ``draw``: what differs from the unchanged case."""
 
 
-_SHARES = (0.40, 0.30, 0.15, 0.10, 0.05)
+OUTLIER = 10.0
+SHARES = (0.40, 0.30, 0.15, 0.10, 0.05)
 _NEW_SHARE = 0.05
 _IMBALANCE = (0.55, 0.20, 0.13, 0.08, 0.04)
 
@@ -38,7 +41,7 @@ def _numbers(
     values = rng.normal(mean, spread, rows)
     if outliers:
         far = rng.random(rows) < outliers
-        values[far] = rng.choice((-10.0, 10.0), int(far.sum()))
+        values[far] = rng.choice((-OUTLIER, OUTLIER), int(far.sum()))
     if missing:
         values[rng.random(rows) < missing] = np.nan
     return pl.Series("value", values, nan_to_null=True)
@@ -48,7 +51,7 @@ def _categories(
     rng: np.random.Generator,
     rows: int,
     *,
-    shares: tuple[float, ...] = _SHARES,
+    shares: tuple[float, ...] = SHARES,
     missing: float = 0.0,
 ) -> pl.Series:
     picked = rng.choice(len(shares), rows, p=shares)
@@ -63,13 +66,11 @@ def _listed(shares: tuple[float, ...]) -> str:
 
 
 def _number(name: str, changed: str, **how: Any) -> Case:
-    return Case(name, "number", changed, partial(_numbers, **how))
+    return Case(name, "number", changed, partial(_numbers, **how), how)
 
 
-def _category(
-    name: str, changed: str, shares: tuple[float, ...] = _SHARES, missing: float = 0.0
-) -> Case:
-    return Case(name, "category", changed, partial(_categories, shares=shares, missing=missing))
+def _category(name: str, changed: str, **how: Any) -> Case:
+    return Case(name, "category", changed, partial(_categories, **how), how)
 
 
 CASES: dict[str, Case] = {
@@ -81,11 +82,11 @@ CASES: dict[str, Case] = {
         _number("variance_shift", "standard deviation 1.5 instead of 1", spread=1.5),
         _number("outliers", "5% of values replaced by -10 or 10", outliers=0.05),
         _number("missing", "10% of values null", missing=0.1),
-        _category("none_categories", f"nothing: shares {_listed(_SHARES)}, as the reference"),
+        _category("none_categories", f"nothing: shares {_listed(SHARES)}, as the reference"),
         _category(
             "new_category",
             f"a sixth category takes {_NEW_SHARE:.0%}; the others shrink in proportion",
-            shares=(*(share * (1 - _NEW_SHARE) for share in _SHARES), _NEW_SHARE),
+            shares=(*(share * (1 - _NEW_SHARE) for share in SHARES), _NEW_SHARE),
         ),
         _category("imbalance", f"shares {_listed(_IMBALANCE)}", shares=_IMBALANCE),
         _category("missing_categories", "10% of values null", missing=0.1),

@@ -77,3 +77,15 @@ def test_the_summary_has_a_row_per_case_and_a_column_per_detector() -> None:
         ["none", "0.0%", "not scored", "0.0%", "not scored"],
         ["missing", "50.0%", "not scored", "0.0%", "not scored"],
     ]
+
+
+def test_effects_are_shown_beside_the_threshold() -> None:
+    rows = run.effect_rows(
+        {"missing": {"psi": math.inf, "jensen_shannon": 0.05, "ks": 0.09948, "robust_zscore": 0.0}}
+    )
+
+    assert [(row["detector"], row["threshold"], row["true_effect"]) for row in rows] == [
+        ("psi", "0.2", ""),
+        ("jensen_shannon", "0.04", "0.0500"),
+        ("ks", "0.1", "0.0995"),
+    ]

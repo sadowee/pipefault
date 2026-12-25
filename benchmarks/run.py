@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import math
 import multiprocessing
 import os
 import platform
@@ -26,6 +27,7 @@ import polars as pl
 import scipy
 
 import pipefault
+from benchmarks.effects import true_effects
 from benchmarks.generate import CASES, UNCHANGED
 from benchmarks.metrics import Confusion, latency, median_latency, wilson
 from pipefault.detectors.base import DriftCheck, Outcome, decide
@@ -182,6 +184,20 @@ def detection_rows(
     return rows
 
 
+def effect_rows(effects: dict[str, dict[str, float]]) -> list[dict[str, str]]:
+    return [
+        {
+            "detector": detector,
+            "case": case,
+            "threshold": f"{check.threshold:g}",
+            "true_effect": f"{cell[detector]:.4f}" if math.isfinite(cell[detector]) else "",
+        }
+        for detector, check in DETECTORS.items()
+        for case, cell in effects.items()
+        if detector in scored(case)
+    ]
+
+
 def latency_rows(
     results: dict[str, dict[str, list[tuple[int | None, bool]]]], sequences: int
 ) -> list[dict[str, str]]:
@@ -229,6 +245,16 @@ def _tiny(value: str) -> str:
     return "under 0.001%" if float(value) < 0.00001 else f"{float(value):.3%}"
 
 
+def effect_table(effects: list[dict[str, str]]) -> list[list[str]]:
+    found = {(row["case"], row["detector"]): row["true_effect"] or "no limit" for row in effects}
+    limits = ["Threshold", *(f"{check.threshold:g}" for check in DETECTORS.values())]
+    cases = dict.fromkeys(case for case, _ in found)
+    return [
+        limits,
+        *([case, *(found.get((case, name), "not scored") for name in DETECTORS)] for case in cases),
+    ]
+
+
 def summary(detection: list[dict[str, str]]) -> list[list[str]]:
     """The alarm rate of every detector on every case, at one size."""
     rates = {
@@ -249,6 +275,7 @@ def report(
     detection: list[dict[str, str]],
     rule: list[dict[str, str]],
     batches: list[dict[str, str]],
+    effects: list[dict[str, str]],
 ) -> str:
     settings = [
         f"- `{name}`: "
@@ -308,13 +335,38 @@ def report(
         "- `ks` and `robust_zscore` leave missing values out, by design. `psi` and "
         "`jensen_shannon` count them. So `ks` is not expected to see the `missing` case.",
         "",
+        "## How large each change is",
+        "",
+        "The effect of each change as each detector measures it, worked out from the "
+        "distributions without sampling. Read this before the alarm rates:",
+        "",
+        *_markdown(
+            "effects", ["Case", *(f"`{name}`" for name in DETECTORS)], effect_table(effects)
+        ),
+        "- **Above the threshold, the alarm rate tends to 100% as rows grow. Below it, to 0%.** "
+        "So more rows can lower an alarm rate.",
+        "- **Close to the threshold, the rate depends strongly on the number of rows.** An alarm "
+        "is then partly luck, not a sign that the detector suits the change.",
+        "- **The rates do not rank the detectors.** They mostly show how the default thresholds "
+        "relate to these particular changes.",
+        "- **An effect near zero means the detector cannot see that change.** Its alarms, and its "
+        "detections under Latency, are then false alarms.",
+        '- **"No limit" for `psi`** means the change fills a bin that is empty in the reference. '
+        "Only the 0.5 added to every bin keeps PSI finite, so it keeps rising with the rows.",
+        "- With few rows, the new category in `new_category` is usually counted together with "
+        "other rare ones, so the detectors hardly see it.",
+        "",
         "## Detection",
         "",
         f"{trials:,} trials for each case and size. The alarm rate is the false-positive rate "
         "for the unchanged cases (`none`, `none_categories`) and the true-positive rate for the "
         "others. Intervals are 95% Wilson intervals. Precision and F1 assume one changed "
         "comparison for every unchanged one; with fewer changes, precision is lower. "
-        '"Undefined" means there were no alarms to judge.',
+        '"Undefined" means there were no alarms to judge, and with few alarms both are mostly '
+        "noise.",
+        "",
+        "`jensen_shannon` takes its p-value from the chi-square test of `psi`. With few rows that "
+        "test decides for both, so their alarm rates are then the same.",
         "",
         f"Alarm rates with {SUMMARY_SIZE:,} rows a side:",
         "",
@@ -341,7 +393,9 @@ def report(
                     _share(row["not_enough_data_share"]),
                     _share(row["not_compared_share"]),
                     *(
-                        row[key] or ("undefined" if row["shifted"] == "yes" else "-")
+                        f"{float(row[key]):.2f}"
+                        if row[key]
+                        else ("undefined" if row["shifted"] == "yes" else "-")
                         for key in ("precision", "f1")
                     ),
                 ]
@@ -431,11 +485,13 @@ def run(seed: int, trials: int, output: Path, workers: int) -> None:
         detection = detection_rows({cell: counted[cell].result() for cell in cells}, trials)
         batches = latency_rows({case: timed[case].result() for case in changed}, sequences)
         rule = [future.result() for future in ruled]
+    effects = effect_rows({case: true_effects(CASES[case]) for case in changed})
     output.mkdir(parents=True, exist_ok=True)
     _write(output / "detection.csv", detection)
     _write(output / "psi_rule.csv", rule)
     _write(output / "latency.csv", batches)
-    text = report(seed, trials, detection, rule, batches)
+    _write(output / "effects.csv", effects)
+    text = report(seed, trials, detection, rule, batches, effects)
     (output / "report.md").write_text(text, encoding="utf-8", newline="\n")
 
 
