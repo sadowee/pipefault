@@ -68,11 +68,13 @@ def first_rows(rows: pl.DataFrame, limit: int) -> pl.DataFrame:
 
 
 def python_values(values: pl.Series) -> list[Any]:
-    """The values, with nanoseconds as text because Python's own types would drop them."""
+    """The values, as text where Python drops nanoseconds or may lack the time zone's data."""
     dtype = values.dtype
     if isinstance(dtype, pl.Duration) and dtype.time_unit == "ns":
         values = values.dt.to_string()
-    elif dtype == pl.Time or (isinstance(dtype, pl.Datetime) and dtype.time_unit == "ns"):
+    elif dtype == pl.Time or (
+        isinstance(dtype, pl.Datetime) and (dtype.time_unit == "ns" or dtype.time_zone)
+    ):
         values = values.cast(pl.String)
     return values.to_list()
 

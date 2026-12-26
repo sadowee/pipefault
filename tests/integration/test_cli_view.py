@@ -41,6 +41,8 @@ def use_terminal(monkeypatch: pytest.MonkeyPatch) -> Terminal:
     monkeypatch.setenv("COLUMNS", "90")
     monkeypatch.setenv("LINES", "40")
     monkeypatch.delenv("NO_COLOR", raising=False)
+    # On Windows, Rich asks the real console, and a test run on GitHub has none.
+    monkeypatch.setattr("rich.console.detect_legacy_windows", lambda: False)
     terminal = Terminal()
     monkeypatch.setattr(sys, "stdout", terminal)
     monkeypatch.setattr(sys, "stdin", Terminal())
@@ -173,6 +175,8 @@ def test_a_piped_run_does_not_mention_the_view(make_project: MakeProject) -> Non
 @pytest.mark.parametrize("leave", [b"q", b"\x1b", b"\x03"], ids=["q", "escape", "ctrl_c"])
 def test_a_real_terminal(make_project: MakeProject, leave: bytes) -> None:
     """Holds an arrow key down, leaves, and looks at what the terminal is left with."""
+    if sys.platform == "win32":
+        return  # for mypy, which does not know the mark
     import fcntl
     import pty
     import struct

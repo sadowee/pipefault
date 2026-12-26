@@ -82,6 +82,14 @@ def test_nanoseconds_are_not_lost(dtype: pl.DataType) -> None:
         assert ":00:00.00000000" in line[0]
 
 
+def test_a_time_zone_needs_no_data_from_the_computer() -> None:
+    """Windows has none, and Python cannot make such a value without it."""
+    when = pl.Series("id", [0]).cast(pl.Datetime("us", "Asia/Tokyo"))
+    clean = pl.DataFrame({"id": when, "n": [1]})
+    [line] = flat(MATCHES.wrong_rows(clean.with_columns(n=pl.col("n") + 1), clean, 10))
+    assert line == ("1970-01-01 09:00:00.000000+09:00", "n", 1, 2)
+
+
 def test_lists_are_shown_as_lists() -> None:
     clean = pl.DataFrame({"id": ["a"], "tags": [["x", "y"]]})
     output = pl.DataFrame({"id": ["a"], "tags": [["x", "z"]]})
