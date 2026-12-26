@@ -8,7 +8,7 @@ pipefault reads one YAML file, `pipefault.yaml` by default. [`pipefault init`](#
 pipefault init pipelines.orders:transform data/orders.parquet
 ```
 
-This runs your function twice on the data and writes `pipefault.yaml`. Add `--engine spark` if the function takes a Spark dataframe, or `-c other.yaml` for another file. It never overwrites one. The data path starts from the current folder, and the function is imported from the folder of the config.
+This runs your function twice on the data and writes `pipefault.yaml`. Add `--engine pandas` or `--engine spark` if the function takes one of those dataframes, or `-c other.yaml` for another file. It never overwrites one. The data path starts from the current folder, and the function is imported from the folder of the config.
 
 | It suggests | When |
 |---|---|
@@ -106,11 +106,40 @@ Unknown settings, repeated keys and unknown ids are errors. Errors name the exac
 |---|---|---|
 | `callable` | required | `package.module:function`. It takes one dataframe and returns one |
 | `input` | required | A `.parquet` or `.csv` file of test data |
-| `engine` | `polars` | The kind of dataframe your function takes and returns: `polars` or [`spark`](#spark) |
+| `engine` | `polars` | The kind of dataframe your function takes and returns: `polars`, [`pandas`](#pandas) or [`spark`](#spark) |
 
 CSV types are inferred from every row, and dates are parsed where possible. The input is never modified. If it changes during a run, the run is an error.
 
 The function runs in the pipefault process with your permissions, so only use code you trust.
+
+## pandas
+
+With `engine: pandas`, your function takes and returns a `pandas.DataFrame`. You need the `pandas` extra, which is new in pipefault 0.6.0. It installs PyArrow too, and together they take over 200 MB.
+
+```bash
+pip install "pipefault[pandas]"
+```
+
+Your function gets a copy with the types that `pd.read_parquet` gives, and may change it. This is what happens to its result:
+
+| The result has | What pipefault does |
+|---|---|
+| An index with names, as after `groupby` | Makes them columns, so they can be keys |
+| Row numbers as the index | Leaves them out |
+| Any other index without a name, as after `describe()` | Refuses it. Name the index, or call `.reset_index(drop=True)` |
+| Column names in several levels, as after `.agg(["sum", "max"])` | Refuses it. Give each column one name |
+| Column names that are not text, as after `pivot` | Turns them into text |
+| A column with a mix of types, or of periods or intervals | Refuses it. Convert the column, for example with `.astype(str)` |
+| A Series | Refuses it. Call `.to_frame()` |
+
+A refused result fails the scenario, and the report says why. Some habits of pandas show up in the results:
+
+- **Blanks turn whole numbers into decimals.** After a `null_spike` on a column of whole numbers, `schema_matches` reports a changed type.
+- **NaN counts as null.** `not_null` finds it, and `numeric_range` ignores it.
+- **`groupby` leaves out rows with a blank key,** unless you pass `dropna=False`. The totals are then too low, but no blank reaches the result, so `not_null` passes. With `matches_baseline` in the config, the report says that the output changed.
+- **A column of dates, decimals or lists without any value counts as text,** because pandas does not keep its type.
+- **Dates in a CSV file arrive as dates.** `pd.read_csv` leaves them as text unless you ask.
+- **An index that pandas saved in a Parquet file** arrives as a column.
 
 ## Spark
 

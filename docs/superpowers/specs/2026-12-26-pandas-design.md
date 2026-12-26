@@ -56,6 +56,7 @@ The docs say each of these:
 - **NaN counts as null,** so `not_null` finds it and `numeric_range` does not.
 - **pandas drops blank keys when it groups,** unless told `dropna=False`. No blank reaches the result, but the totals are lower. `not_null` passes, and the report notes that the output differs.
 - **Dates in a CSV arrive as dates.** `pd.read_csv` alone leaves them as text.
+- **A column of dates, decimals or lists without any value counts as text.** pandas keeps no type for it. Found while building.
 - **An index saved in a Parquet file by pandas** arrives as a column.
 
 ## Approaches

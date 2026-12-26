@@ -64,7 +64,7 @@ class PipelineFailure(_Result):
     location: str | None
     """``file:line`` in the user's code, relative to the config file."""
     message: str | None = None
-    """Present only when error messages were asked for, because they can quote data."""
+    """Our own hint, or the exception's text if it was asked for, because that can quote data."""
 
 
 class BaselineResult(_Result):

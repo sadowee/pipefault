@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.14"
       - run: python -m pip install --upgrade "pip>=25.1"
-      - run: python -m pip install --editable . --group dev build twine
+      - run: python -m pip install --editable ".[pandas]" --group dev build twine
       - run: pytest
       - run: python -m build
       - run: twine check --strict dist/*

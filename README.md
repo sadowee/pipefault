@@ -43,7 +43,7 @@ It runs on your machine or in CI, and needs no cloud account, service or credent
 | **Reproducible** | The same input, config, seed and versions inject the same faults |
 | **Honest results** | A skipped check is never shown as a pass. With `matches_baseline`, a pass also says when the output changed |
 | **Private by default** | Reports hold counts, column names, your settings and error locations, not your data values |
-| **[Polars and Spark](#spark-and-databricks)** | Your function takes and returns either kind of dataframe |
+| **Polars, [pandas](#pandas) and [Spark](#spark-and-databricks)** | Your function takes and returns any of these dataframes |
 | **[Built for CI](docs/github-actions.md)** | Clear exit codes, a report on the GitHub Actions summary page, and a pytest helper |
 
 <details>
@@ -80,7 +80,7 @@ The demo breaks two versions of a small pipeline on made-up orders. When some or
 
 ## Usage
 
-**1. Point it at a function** that takes a Polars dataframe and returns one:
+**1. Point it at a function** that takes a Polars dataframe and returns one. It can also be [pandas](#pandas) or [Spark](#spark-and-databricks):
 
 ```python
 # pipelines/orders.py
@@ -208,6 +208,17 @@ def test_orders_pipeline():
 It fails when `pipefault run` would. If the suite checked nothing, the test is skipped rather than passed.
 
 **In GitHub Actions**, a blocking failure fails the job. Start from the [example workflow](examples/github-actions/pipefault.yml) and its [guide](docs/github-actions.md).
+
+### pandas
+
+Install the extra, and name the engine:
+
+```bash
+pip install "pipefault[pandas]"
+pipefault init pipelines.orders:transform data/orders.parquet --engine pandas
+```
+
+That writes `engine: pandas` into the config. An index with a name, as after `groupby`, counts as columns of the result. The [guide](docs/configuration.md#pandas) says what else to expect.
 
 ### Spark and Databricks
 
@@ -347,7 +358,7 @@ Paths and imports start from the config file's folder. Each run writes `report.j
 
 ## Project status
 
-Early development: the configuration format may still change. pipefault works with Polars and Spark dataframes. It is tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
+Early development: the configuration format may still change. pipefault works with Polars, pandas and Spark dataframes. It is tested on pandas 2.2 and 3, and on Spark 3.5, 4.0, 4.1, 4.2 and 4.3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
 
 ## Contributing
 
