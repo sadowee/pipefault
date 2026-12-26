@@ -221,6 +221,7 @@ def test_a_bad_return_is_a_failure(make_project: MakeProject, value: str) -> Non
     assert only(report).status == Status.FAILED
     assert failure is not None
     assert failure.exception_type == "BadReturnError"
+    assert failure.message is not None  # our own text, so it needs no permission
 
 
 def test_an_expected_rejection_passes(make_project: MakeProject) -> None:
