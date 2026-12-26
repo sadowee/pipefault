@@ -735,7 +735,7 @@ def test_wrong_rows_are_collected_apart_from_the_report(make_project: MakeProjec
     assert [check.status for check in only(report).assertions] == ["passed", "failed"]
     [(place, found)] = rows.items()
     assert place == ("duplicate_rows", 1)
-    assert (found.shown, found.total, found.lines[0][1]) == (10, 20, 2)
+    assert (len(found.rows), found.total, found.rows[0][0][1]) == (10, 20, 2)
     assert report.scenarios == run(project).scenarios
 
 
@@ -745,7 +745,7 @@ def test_wrong_rows_of_the_clean_input_are_collected(make_project: MakeProject) 
     report, rows = collect(make_project(assertions=UNIQUE_ORDERS, frame=frame))
 
     assert report.status is SuiteStatus.BASELINE_INVALID
-    assert rows[None, 0].lines == [(7, 100)]
+    assert rows[None, 0].rows == [[(7, 100)]]
 
 
 def test_two_clean_runs_are_named_as_such(make_project: MakeProject) -> None:
@@ -757,7 +757,7 @@ def test_two_clean_runs_are_named_as_such(make_project: MakeProject) -> None:
     _, rows = collect(project)
 
     assert rows[None, 0].columns == ["order_id", "column", "first run", "second run"]
-    assert rows[None, 0].lines == [(0, "amount", 1.0, 2.0)]
+    assert rows[None, 0].rows == [[(0, "amount", 1.0, 2.0)]]
 
 
 @pytest.mark.parametrize("error", [ValueError, KeyError, pl.exceptions.PanicException])

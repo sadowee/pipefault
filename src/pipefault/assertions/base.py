@@ -44,9 +44,8 @@ class WrongRows:
     """Some of the rows that break a check. They hold data values, so no report may include them."""
 
     columns: list[str]
-    lines: list[tuple[Any, ...]]
-    """What to show. One row can take several lines."""
-    shown: int
+    rows: list[list[tuple[Any, ...]]]
+    """What to show for each row, which can take several lines."""
     total: int
     essential: int
     """How many of the columns, from the left, matter most where there is no room for all."""
@@ -58,8 +57,8 @@ class WrongRows:
             return None
         with suppress(pl.exceptions.PolarsError):  # some types have no order
             rows = rows.sort(rows.columns)
-        first = rows.head(limit)
-        return cls(rows.columns, first.rows(), first.height, rows.height, essential)
+        lines = rows.head(limit).rows()
+        return cls(rows.columns, [[line] for line in lines], rows.height, essential)
 
 
 class Assertion(BaseModel):

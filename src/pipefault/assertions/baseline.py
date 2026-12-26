@@ -75,28 +75,30 @@ class MatchesBaseline(Assertion):
             ],
             how="diagonal",
         )
-        rows = WrongRows.first(wrong.select(*keys, position), limit, len(keys))
-        if rows is None:
+        first = WrongRows.first(wrong.select(*keys, position), limit, len(keys))
+        if first is None:
             return None
 
-        lines: list[tuple[Any, ...]] = []
-        for *key, pair in rows.lines:
+        rows: list[list[tuple[Any, ...]]] = []
+        for [(*key, pair)] in first.rows:
             if pair is None:
                 one = pl.DataFrame([key], schema=wrong.select(keys).schema, orient="row")
                 before, after = (
                     frame.join(one, on=keys, how="semi", nulls_equal=True).height
                     for frame in (baseline, output)
                 )
-                lines.append((*key, "(number of rows)", before, after))
+                rows.append([(*key, "(number of rows)", before, after)])
                 continue
             left, right = found.pairs.select(found.left_index, found.right_index).row(pair)
-            lines += [
-                (*key, column, baseline[column][right], output[column][left])
-                for column, matches in found.matches.items()
-                if not matches[pair]
-            ]
+            rows.append(
+                [
+                    (*key, column, baseline[column][right], output[column][left])
+                    for column, matches in found.matches.items()
+                    if not matches[pair]
+                ]
+            )
         columns = [*keys, "column", "clean", "with fault"]
-        return WrongRows(columns, lines, rows.shown, rows.total, len(columns))
+        return WrongRows(columns, rows, first.total, len(columns))
 
     def _column_problem(self, output: pl.DataFrame, baseline: pl.DataFrame) -> CheckOutcome | None:
         expected = dict.fromkeys([*baseline.columns, *self.keys])

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import typer
 from rich.console import Console
-from tests.unit.test_reporting import failed_report, invalid_report, report, scenario
+from tests.unit.test_reporting import check, failed_report, invalid_report, report, scenario
 
 from pipefault import results_view
 from pipefault.assertions.base import WrongRows
@@ -20,8 +20,7 @@ from pipefault.results_view import show_results
 
 ROWS = WrongRows(
     ["customer_id", "column", "clean", "with fault"],
-    [("c1", "revenue", 562.75, 694.16), (None, "revenue", None, 0.1 + 0.2)],
-    shown=2,
+    [[("c1", "revenue", 562.75, 694.16)], [(None, "revenue", None, 0.1 + 0.2)]],
     total=18,
     essential=4,
 )
@@ -132,12 +131,29 @@ def test_a_long_list_scrolls_with_the_selected_row() -> None:
     assert "more below" not in "\n".join(shown[50])
 
 
+def test_failed_checks_come_before_passed_ones() -> None:
+    text = last(failed_report(), "open", rows={PLACE: ROWS})
+    assert text.index("matches_baseline(") < text.index("562.75") < text.index("unique(")
+
+
+def test_fewer_wrong_rows_are_shown_if_that_makes_them_fit() -> None:
+    two_lines = [[(f"row-{i}", "a"), (f"row-{i}", "b")] for i in range(10)]
+    tall = WrongRows(["id", "column"], two_lines, total=18, essential=2)
+    text = last(failed_report(), "open", rows={PLACE: tall}, height=20)
+    shown = len(set(re.findall(r"row-\d", text)))
+    assert 0 < shown < 10
+    assert f"and {18 - shown} more rows" in text
+    assert "unique(customer_id)" in text
+    assert selected(last(failed_report(), "open", "down", rows={PLACE: tall}, height=20)) == "nulls"
+
+
 def test_every_line_of_a_tall_open_row_can_be_reached() -> None:
-    tall = WrongRows(["id"], [(f"row-{i}",) for i in range(10)], shown=10, total=10, essential=1)
-    shown = frames(failed_report(), "open", *["down"] * 25, rows={PLACE: tall}, height=10)
+    checks = [check(name=f"check_{i}") for i in range(20)]
+    tall = report(scenarios=[scenario(assertions=checks), scenario("after")])
+    shown = frames(tall, "down", "open", *["down"] * 25, height=10)
     text = "\n".join("\n".join(frame) for frame in shown)
-    assert all(f"row-{i} " in text for i in range(10))
-    assert selected("\n".join(shown[-1])) == "shuffle"
+    assert all(f"check_{i}:" in text for i in range(20))
+    assert selected("\n".join(shown[-1])) == "after"
 
 
 def test_a_small_window_shows_names_and_then_the_text() -> None:
@@ -155,7 +171,7 @@ def test_a_small_window_shows_names_and_then_the_text() -> None:
 
 
 def test_columns_without_room_are_counted() -> None:
-    wide = WrongRows([f"column_{i}" for i in range(20)], [tuple(range(20))], 1, 1, essential=1)
+    wide = WrongRows([f"column_{i}" for i in range(20)], [[tuple(range(20))]], 1, essential=1)
     text = last(failed_report(), "open", rows={PLACE: wide})
     assert "column_0  column_1 " in text
     assert re.search(r"and \d+ more columns", text)
@@ -163,14 +179,14 @@ def test_columns_without_room_are_counted() -> None:
 
 def test_values_cannot_style_or_break_the_screen() -> None:
     values = ("[red]x[/red]", "a\x1b[31m\nb", "", " a ")
-    hostile = WrongRows(["a", "b", "c", "[bold]d"], [values], 1, 1, essential=4)
+    hostile = WrongRows(["a", "b", "c", "[bold]d"], [[values]], 1, essential=4)
     text = last(failed_report(), "open", rows={PLACE: hostile})
     assert re.search(r'\[red\]x\[/red\] +a \[31m b +"" +" a "', text)
     assert "[bold]d" in text
 
 
 def test_a_long_value_is_cut() -> None:
-    long = WrongRows(["a"], [("x" * 5000,)], 1, 1, essential=1)
+    long = WrongRows(["a"], [[("x" * 5000,)]], 1, essential=1)
     assert "x…" in last(failed_report(), "open", rows={PLACE: long})
 
 

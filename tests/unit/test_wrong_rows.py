@@ -5,7 +5,7 @@ from typing import Any
 import polars as pl
 import pytest
 
-from pipefault.assertions.base import Assertion
+from pipefault.assertions.base import Assertion, WrongRows
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.assertions.builtins import (
     AllowedValues,
@@ -21,10 +21,14 @@ CLEAN = pl.DataFrame({"id": ["a", "b", "c"], "n": [1, 2, 3], "x": [1.0, 2.0, 3.0
 MATCHES = MatchesBaseline(keys=("id",))
 
 
+def flat(found: WrongRows | None) -> list[tuple[Any, ...]]:
+    assert found is not None
+    return [line for row in found.rows for line in row]
+
+
 def lines(assertion: Assertion, output: pl.DataFrame, limit: int = 10) -> list[tuple[Any, ...]]:
     found = assertion.wrong_rows(output, CLEAN, limit)
-    assert found is not None
-    return found.lines
+    return flat(found)
 
 
 def test_matches_baseline_shows_each_value_that_differs() -> None:
@@ -32,8 +36,8 @@ def test_matches_baseline_shows_each_value_that_differs() -> None:
     found = MATCHES.wrong_rows(output, CLEAN, 10)
     assert found is not None
     assert found.columns == ["id", "column", "clean", "with fault"]
-    assert found.lines == [("b", "n", 2, 7), ("b", "x", 2.0, 9.0)]
-    assert (found.total, found.shown) == (1, 1)
+    assert flat(found) == [("b", "n", 2, 7), ("b", "x", 2.0, 9.0)]
+    assert (found.total, len(found.rows)) == (1, 1)
 
 
 def test_matches_baseline_counts_missing_extra_and_repeated_rows() -> None:
@@ -57,15 +61,15 @@ def test_the_limit_counts_rows_and_not_lines() -> None:
     output = CLEAN.with_columns(n=pl.col("n") + 1, x=pl.col("x") + 1)
     found = MATCHES.wrong_rows(output, CLEAN, 2)
     assert found is not None
-    assert [line[:2] for line in found.lines] == [("a", "n"), ("a", "x"), ("b", "n"), ("b", "x")]
-    assert (found.total, found.shown) == (3, 2)
+    assert [line[:2] for line in flat(found)] == [("a", "n"), ("a", "x"), ("b", "n"), ("b", "x")]
+    assert (found.total, len(found.rows)) == (3, 2)
 
 
 def test_unique_shows_each_repeated_key_and_how_often() -> None:
     output = pl.DataFrame({"times": ["b", "a", "b", None, None, "c", "a", "b"]})
     found = Unique(columns=("times",)).wrong_rows(output, CLEAN, 10)
     assert found is not None
-    assert found.lines == [("a", 2), ("b", 3)]
+    assert flat(found) == [("a", 2), ("b", 3)]
     assert found.columns == ["times", "rows"]
 
 
@@ -73,7 +77,7 @@ def test_not_null_shows_whole_rows_with_the_checked_columns_first() -> None:
     output = pl.DataFrame({"x": [2, 1, 3], "id": [None, None, "c"]})
     found = NotNull(columns=("id",)).wrong_rows(output, CLEAN, 10)
     assert found is not None
-    assert (found.columns, found.lines) == (["id", "x"], [(None, 1), (None, 2)])
+    assert (found.columns, flat(found)) == (["id", "x"], [(None, 1), (None, 2)])
     assert found.essential == 1
 
 

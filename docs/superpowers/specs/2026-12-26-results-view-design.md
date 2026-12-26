@@ -36,7 +36,8 @@ pipefault says "18 rows are wrong" and leaves the reader to find out which. The 
 │     customer-003   revenue   756.47    815.16                        │
 │     and 16 more rows                                                 │
 │                                                                      │
-│     ✓ passed   2 other checks                                        │
+│     ✓ passed   not_null(customer_id): no nulls                       │
+│     ✓ passed   unique(customer_id): no duplicates                    │
 │                                                                      │
 │   ✗ failed   null_spike      Set 75 values to null in column         │
 │                              'customer_id', changing 75 rows         │
@@ -51,7 +52,7 @@ pipefault says "18 rows are wrong" and leaves the reader to find out which. The 
 
 ## What an open row shows
 
-Always the lines the report has for it. For a failed or warning check, up to 10 of its wrong rows as well, and how many more there are:
+Always the lines the report has for it, with each passed check by name and after the problems. For a failed or warning check, up to 10 of its wrong rows as well, and how many more there are:
 
 | Check | Wrong rows |
 |---|---|
@@ -64,7 +65,7 @@ Always the lines the report has for it. For a failed or warning check, up to 10 
 - If two runs on the clean input differ, the columns are called `first run` and `second run`, because no fault was involved.
 - An empty value is shown as `null`, dimmed, so it differs from the text "null". A long value is cut with `…`.
 - A crash shows the error's type and place. Its text still needs `--include-error-messages`.
-- If the window is too small for 10 rows, fewer are shown. The list scrolls so that the highlighted row stays visible.
+- If fewer than 10 rows would make the opened result fit the window, fewer are shown. The list scrolls so that the highlighted row stays visible, and the arrow keys scroll through an opened result that is still too tall.
 
 ## Rules
 
@@ -86,7 +87,7 @@ After a run that failed in a terminal, the last line is `Look closer: pipefault 
 
 ## How
 
-- An assertion gets one new method that returns its wrong rows as a dataframe, or nothing. `run_suite` calls it only when asked, keeps the first 10 and the total, and hands them back separately from `SuiteReport`. Two checks can have the same name, so rows are found by the scenario and the check's position.
+- An assertion gets one new method that returns its wrong rows, or nothing. `run_suite` calls it only when asked, keeps the first 10 and the total, and hands them back separately from `SuiteReport`. Two checks can have the same name, so rows are found by the scenario and the check's position.
 - The view is a module of its own. It takes the report, the rows, a console and a source of keys, so tests can press keys without a terminal.
 - On Mac and Linux, the terminal stays in key-by-key mode for as long as the view is open. Switching for each key, as Typer does, lost one of five fast presses in a trial.
 - Spark results are already Polars dataframes by then, so the view needs nothing special for them.

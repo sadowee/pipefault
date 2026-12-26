@@ -322,7 +322,10 @@ def _problems(
     tables: Tables | None,
 ) -> list[RenderableType]:
     lines: list[RenderableType] = [Text(_failure(failure, one_line), "dim")] if failure else []
-    for position, check in enumerate(checks):
+    places = list(enumerate(checks))
+    if tables is not None:
+        places.sort(key=lambda place: place[1].status is Status.PASSED)  # problems come first
+    for position, check in places:
         if check.status is not Status.PASSED or tables is not None:
             nothing = "nothing was checked: " if check.status is Status.SKIPPED else ""
             text = f"{one_line(check.name)}: {nothing}{one_line(check.message)}"

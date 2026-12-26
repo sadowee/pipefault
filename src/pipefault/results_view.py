@@ -79,8 +79,8 @@ class _View:
         wrong_rows: Mapping[tuple[str | None, int], WrongRows],
         marks: bool,
     ) -> None:
-        tables = {place: _Table(rows) for place, rows in wrong_rows.items()}
-        self.items = result_items(report, marks=marks, tables=tables) + drift_items(report)
+        self.tables = {place: _Table(rows) for place, rows in wrong_rows.items()}
+        self.items = result_items(report, marks=marks, tables=self.tables) + drift_items(report)
         self.verdict = verdict(report)
         self.marks = marks
         self.selected = next(
@@ -165,7 +165,13 @@ class _View:
             if not details:
                 details = [Text("Nothing more to show.", "dim")]
             beneath = Group(GAP, *(indent(detail, 4) for detail in details), GAP)
-            lines += console.render_lines(beneath, options)
+            for limit in (10, 7, 5, 3, 2, 1):  # fewer wrong rows, if all is visible then
+                for table in self.tables.values():
+                    table.limit = limit
+                below = console.render_lines(beneath, options)
+                if len(lines) + len(below) <= self.room:
+                    break
+            lines += below
         return lines
 
 
@@ -174,10 +180,11 @@ class _Table:
 
     def __init__(self, rows: WrongRows) -> None:
         self.rows = rows
+        self.limit = 10
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        rows = self.rows
-        cells = [[_cell(value) for value in line] for line in rows.lines]
+        rows, shown = self.rows, self.rows.rows[: self.limit]
+        cells = [[_cell(value) for value in line] for row in shown for line in row]
         names = [Text(one_line(name)) for name in rows.columns]
         grid = Table.grid(padding=(0, 2))
         used = fitting = 0
@@ -197,7 +204,7 @@ class _Table:
         more = [
             f"{count} more {what}{'s' if count != 1 else ''}"
             for what, count in (
-                ("row", rows.total - rows.shown),
+                ("row", rows.total - len(shown)),
                 ("column", len(names) - fitting),
             )
             if count
