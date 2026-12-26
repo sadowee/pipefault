@@ -10,14 +10,14 @@ from polars.testing import assert_frame_equal
 from tests.conftest import CHECKS, ORDERS, MakeProject, Project
 
 from pipefault import runner
-from pipefault.assertions.base import CheckOutcome
+from pipefault.assertions.base import CheckOutcome, WrongRows
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import load_config
 from pipefault.engines.polars import PolarsEngine
 from pipefault.errors import ConfigError
 from pipefault.loading import import_path
 from pipefault.models import ScenarioResult, Status, SuiteReport, SuiteStatus
-from pipefault.runner import run_suite
+from pipefault.runner import Collected, run_suite
 
 UNIQUE_ORDERS = """
   - type: unique
@@ -27,8 +27,8 @@ REJECT = "  - {type: duplicate_rows, fraction: 0.05, expect: rejection}"
 CRASH_ON_FAULT = "if df.height > 100:\n    raise ValueError('SECRET-7')\nreturn df"
 
 
-def run(project: Project, **options: bool) -> SuiteReport:
-    return run_suite(load_config(project.config), **options)
+def run(project: Project, *, include_error_messages: bool = False) -> SuiteReport:
+    return run_suite(load_config(project.config), include_error_messages=include_error_messages)
 
 
 def only(report: SuiteReport) -> ScenarioResult:
@@ -718,3 +718,69 @@ def test_the_engine_is_closed_however_the_run_ends(
             run(project)
 
     assert engine.closed == 1
+
+
+def collect(project: Project) -> tuple[SuiteReport, Collected]:
+    rows: Collected = {}
+    return run_suite(load_config(project.config), wrong_rows=rows), rows
+
+
+def test_wrong_rows_are_collected_apart_from_the_report(make_project: MakeProject) -> None:
+    project = make_project(
+        assertions=CHECKS + UNIQUE_ORDERS, scenarios="  - {type: duplicate_rows, fraction: 0.2}"
+    )
+
+    report, rows = collect(project)
+
+    assert [check.status for check in only(report).assertions] == ["passed", "failed"]
+    [(place, found)] = rows.items()
+    assert place == ("duplicate_rows", 1)
+    assert (len(found.rows), found.total, found.rows[0][0][1]) == (10, 20, 2)
+    assert report.scenarios == run(project).scenarios
+
+
+def test_wrong_rows_of_a_warning_are_collected(make_project: MakeProject) -> None:
+    project = make_project(
+        assertions="\n  - {type: unique, columns: [order_id], blocking: false}\n",
+        scenarios="  - {type: duplicate_rows, fraction: 0.2}",
+    )
+
+    report, rows = collect(project)
+
+    assert only(report).status is Status.WARNING
+    assert list(rows) == [("duplicate_rows", 0)]
+
+
+def test_wrong_rows_of_the_clean_input_are_collected(make_project: MakeProject) -> None:
+    frame = ORDERS.with_columns(order_id=pl.lit(7))
+
+    report, rows = collect(make_project(assertions=UNIQUE_ORDERS, frame=frame))
+
+    assert report.status is SuiteStatus.BASELINE_INVALID
+    assert rows[None, 0].rows == [[(7, 100)]]
+
+
+def test_two_clean_runs_are_named_as_such(make_project: MakeProject) -> None:
+    project = make_project(
+        "return df.head(1).with_columns(amount=pl.lit(float(len(calls))))",
+        assertions="\n  - {type: matches_baseline, keys: [order_id]}\n",
+    )
+
+    _, rows = collect(project)
+
+    assert rows[None, 0].columns == ["order_id", "column", "first run", "second run"]
+    assert rows[None, 0].rows == [[(0, "amount", 1.0, 2.0)]]
+
+
+@pytest.mark.parametrize("error", [ValueError, KeyError, pl.exceptions.PanicException])
+def test_a_crash_while_finding_rows_changes_no_result(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
+) -> None:
+    def crash(*_: object) -> WrongRows:
+        raise error
+
+    monkeypatch.setattr("pipefault.assertions.builtins.Unique.wrong_rows", crash)
+
+    report, rows = collect(make_project(assertions=UNIQUE_ORDERS))
+
+    assert (report.status, rows) == (SuiteStatus.FAILED, {})

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -36,6 +37,46 @@ class CheckOutcome:
     def skipped(cls, message: str) -> CheckOutcome:
         """There was nothing to check, which is not the same as passing."""
         return cls("skipped", message)
+
+
+@dataclass(frozen=True)
+class WrongRows:
+    """Some of the rows that break a check. They hold data values, so no report may include them."""
+
+    columns: list[str]
+    rows: list[list[tuple[Any, ...]]]
+    """What to show for each row, which can take several lines."""
+    total: int
+    essential: int
+    """How many of the columns, from the left, matter most where there is no room for all."""
+    compared: bool = False
+    """Whether the last two columns are a value before and after, so they must look different."""
+
+    @classmethod
+    def first(cls, rows: pl.DataFrame, limit: int, essential: int) -> WrongRows | None:
+        """The first rows in the order of their values, so that every run shows the same ones."""
+        if rows.is_empty():
+            return None
+        lines = zip(*(python_values(s) for s in first_rows(rows, limit)), strict=True)
+        return cls(rows.columns, [[line] for line in lines], rows.height, essential)
+
+
+def first_rows(rows: pl.DataFrame, limit: int) -> pl.DataFrame:
+    with suppress(pl.exceptions.PolarsError):  # some types have no order
+        rows = rows.sort(rows.columns)
+    return rows.head(limit)
+
+
+def python_values(values: pl.Series) -> list[Any]:
+    """The values, as text where Python drops nanoseconds or may lack the time zone's data."""
+    dtype = values.dtype
+    if isinstance(dtype, pl.Duration) and dtype.time_unit == "ns":
+        values = values.dt.to_string()
+    elif dtype == pl.Time or (
+        isinstance(dtype, pl.Datetime) and (dtype.time_unit == "ns" or dtype.time_zone)
+    ):
+        values = values.cast(pl.String)
+    return values.to_list()
 
 
 class Assertion(BaseModel):
@@ -72,6 +113,15 @@ class Assertion(BaseModel):
     def evaluate(self, output: pl.DataFrame, baseline: pl.DataFrame) -> CheckOutcome:
         """Check ``output``. ``baseline`` is the output from clean input."""
         raise NotImplementedError
+
+    def wrong_rows(
+        self,
+        output: pl.DataFrame,  # noqa: ARG002
+        baseline: pl.DataFrame,  # noqa: ARG002
+        limit: int,  # noqa: ARG002
+    ) -> WrongRows | None:
+        """Up to ``limit`` rows that break this check, or None if it is not about rows."""
+        return None
 
 
 def missing_columns(frame: pl.DataFrame, columns: Iterable[str]) -> list[str]:

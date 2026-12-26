@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from io import TextIOWrapper
 from pathlib import Path
@@ -23,7 +24,8 @@ from pipefault.reporting import (
     write_reports,
 )
 from pipefault.reporting.console import MARKS, badge, failure_view, one_line, plain, report_view
-from pipefault.runner import run_suite
+from pipefault.results_view import read_keys, show_results
+from pipefault.runner import Collected, run_suite
 from pipefault.starter import STARTER_CONFIG
 
 app = typer.Typer(
@@ -69,6 +71,14 @@ def run(
             help="Report the text of exceptions. They can quote values from your data.",
         ),
     ] = False,
+    interactive: Annotated[
+        bool,
+        typer.Option(
+            "--interactive",
+            "-i",
+            help="Then move through the results with the arrow keys, and see the wrong rows.",
+        ),
+    ] = False,
 ) -> None:
     """Run a suite and report whether the pipeline honours its contract.
 
@@ -80,7 +90,18 @@ def run(
 
     In GitHub Actions, the report also appears on the run's summary page.
     """
-    report = _run_and_report(config, include_error_messages=include_error_messages, summary=True)
+    if interactive and not _has_terminal():
+        _show_error("-i needs a terminal, for the screen and the keys. Nothing was run.")
+        raise typer.Exit(EXIT_CONFIG_ERROR)
+    wrong_rows: Collected | None = {} if interactive else None
+    report = _run_and_report(
+        config, include_error_messages=include_error_messages, summary=True, wrong_rows=wrong_rows
+    )
+    if wrong_rows is not None:
+        _open_view(report, wrong_rows)
+    elif report.exit_code and _has_terminal():
+        chosen = "" if config == Path("pipefault.yaml") else f" -c {_quoted(config)}"
+        typer.echo(f"\n Look closer: pipefault run -i{chosen}")
     raise typer.Exit(report.exit_code)
 
 
@@ -140,7 +161,7 @@ def demo() -> None:
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR])
     typer.echo(
         "\n The first pipeline failed on purpose: that is what a broken contract looks like."
-        f"\n Run it yourself:\n\n   pipefault run -c {naive}"
+        f"\n Look closer:\n\n   pipefault run -i -c {naive}"
     )
 
 
@@ -172,13 +193,47 @@ def _can_print_marks() -> bool:
     return True
 
 
+def _screen() -> Console:
+    return Console(file=sys.stdout, highlight=False, force_jupyter=False)
+
+
+def _has_terminal() -> bool:
+    if sys.stdin is None or sys.stdout is None or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    screen = _screen()
+    return screen.is_terminal and not screen.is_dumb_terminal and not screen.legacy_windows
+
+
+def _open_view(report: SuiteReport, wrong_rows: Collected) -> None:
+    try:
+        with read_keys() as actions:
+            show_results(report, wrong_rows, _screen(), actions, marks=_can_print_marks())
+    except KeyboardInterrupt:
+        pass
+    except Exception as error:
+        text = f"the results view failed ({type(error).__name__})"
+        _show(badge(SuiteStatus.WARNING, text), err=True)
+
+
+def _quoted(path: Path) -> str:
+    if sys.platform == "win32":
+        return f'"{path}"' if " " in str(path) else str(path)
+    return shlex.quote(str(path))
+
+
 def _run_and_report(
-    config: Path, *, include_error_messages: bool = False, summary: bool = False
+    config: Path,
+    *,
+    include_error_messages: bool = False,
+    summary: bool = False,
+    wrong_rows: Collected | None = None,
 ) -> SuiteReport:
     """Run one suite, save its reports and print the result, or exit with 2 or 4."""
     try:
         loaded = load_config(config)
-        report = run_suite(loaded, include_error_messages=include_error_messages)
+        report = run_suite(
+            loaded, include_error_messages=include_error_messages, wrong_rows=wrong_rows
+        )
         directory = write_reports(report, loaded.base_dir / loaded.config.run.output_dir)
         _show(report_view(report, marks=_can_print_marks()))
         typer.echo(f" Report  {_relative(directory / 'report.md')}")  # never wrapped, to copy it

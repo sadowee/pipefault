@@ -326,6 +326,28 @@ Fails on a missing column, a wrong type, or an extra column, and reports them to
 
 Read the report as well as the code. Reports hold no data values unless you pass `--include-error-messages`, because error messages can quote your data. They do hold your settings and column names, including names your function makes from data, as a pivot does.
 
+## See the wrong rows
+
+`pipefault run -i` (or `--interactive`) prints the report, then opens the results on a screen of their own.
+
+| Key | What it does |
+|---|---|
+| ↑ and ↓, or `k` and `j` | Move. In an opened result that is taller than the window, scroll |
+| Enter or Space | Open or close a result |
+| `q`, Escape or Ctrl+C | Leave |
+
+An opened result lists its checks. A check that failed or gave a warning shows up to 10 rows, fewer in a small window:
+
+| Check | Rows |
+|---|---|
+| `matches_baseline` | The keys, the column, the clean value and the value with the fault. A missing, extra or repeated key gets one line with the number of rows on each side |
+| `unique` | Each repeated key and how often it occurs |
+| `not_null`, `allowed_values`, `numeric_range` | The rows that break the check, with as many columns as fit |
+
+Other failures have no rows to show, for example a missing column: the message says what is wrong.
+
+The rows hold values from your data. They appear only on that screen, and no report, log or GitHub summary holds them. The exit code is the same as without `-i`. Without a terminal, as in CI, `-i` runs nothing and exits with 2.
+
 ## Run a suite from pytest
 
 ```python

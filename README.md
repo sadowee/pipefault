@@ -156,6 +156,33 @@ assertions:
 
 In a terminal, results are in colour. Set `NO_COLOR=1` to turn that off.
 
+To see which rows are wrong, add `-i`. Move with the arrow keys and press Enter to open a result. This is the first pipeline of `pipefault demo`:
+
+```text
+ FAILED  2 of 2 scenarios failed
+╭──────────────────────────────────────────────────────────────────────────╮
+│   ✓ passed   clean input     500 rows in, 40 rows out                    │
+│ > ✗ failed   duplicate_rows  Appended copies of 25 rows                  │
+│                                                                          │
+│     ✗ failed   matches_baseline(customer_id): values differ in orders    │
+│                (18 rows), revenue (18 rows)                              │
+│                                                                          │
+│     customer_id   column   clean   with fault                            │
+│     customer-001  orders   12      14                                    │
+│     customer-001  revenue  562.75  694.16                                │
+│     customer-003  orders   12      13                                    │
+│     customer-003  revenue  756.47  815.16                                │
+│     and 16 more rows                                                     │
+│                                                                          │
+│     ✓ passed   not_null(customer_id): no nulls                           │
+│     ✓ passed   unique(customer_id): no duplicates                        │
+│                                                                          │
+╰─────────────────────────────── more below ───────────────────────────────╯
+ ↑↓ move   enter open or close   q quit
+```
+
+These rows hold values from your data. They appear only on this screen, never in a report.
+
 Every customer is still unique, so an ordinary check passes. But four customers now have the wrong revenue. Counting each order once fixes it:
 
 ```python
@@ -310,7 +337,7 @@ Paths and imports start from the config file's folder. Each run writes `report.j
 - **Your input file is never modified by pipefault.** If it changes while a run is in progress, the run is reported as an error.
 - **Code that kills the process gets no report.** pipefault catches crashes and `sys.exit()`, but not `os._exit()` or a crash in native code. In CI, a missing report means nothing was checked, whatever the exit code.
 - **Test data must fit in memory,** and scenarios share one Python process. State your code keeps in global variables carries over from one scenario to the next.
-- **Reports leave out data values.** They hold counts, column names, your settings and the location of errors. If your pipeline turns values into column names, as a pivot does, those names appear. The text of exceptions is included only with `--include-error-messages`, because it can quote your data.
+- **Reports leave out data values.** They hold counts, column names, your settings and the location of errors. If your pipeline turns values into column names, as a pivot does, those names appear. The text of exceptions is included only with `--include-error-messages`, because it can quote your data. `pipefault run -i` shows values on your screen, and saves none.
 
 ## Project status
 

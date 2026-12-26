@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import math
 import sys
+from dataclasses import replace
 from decimal import Decimal
 from typing import Annotated, Literal, cast
 
 import polars as pl
 from pydantic import AfterValidator, Field, PlainValidator, model_validator
 
-from pipefault.assertions.base import Assertion, CheckOutcome, missing_columns
+from pipefault.assertions.base import Assertion, CheckOutcome, WrongRows, missing_columns
 from pipefault.dtypes import Scalar, TypeName, dtype_name, fit_values, kind_of
 from pipefault.scenarios.base import Names
 
@@ -39,6 +40,19 @@ class _ColumnCheck(Assertion):
     def _check(self, values: pl.DataFrame) -> CheckOutcome:
         raise NotImplementedError
 
+    def wrong_rows(
+        self,
+        output: pl.DataFrame,
+        baseline: pl.DataFrame,  # noqa: ARG002
+        limit: int,
+    ) -> WrongRows | None:
+        if missing_columns(output, self.columns):
+            return None
+        return self._wrong_rows(output, limit)
+
+    def _wrong_rows(self, output: pl.DataFrame, limit: int) -> WrongRows | None:  # noqa: ARG002
+        return None
+
 
 class NotNull(_ColumnCheck):
     """No nulls in any of the columns."""
@@ -55,6 +69,10 @@ class NotNull(_ColumnCheck):
             null_columns=list(counts),
             **{f"nulls[{column}]": count for column, count in counts.items()},
         )
+
+    def _wrong_rows(self, output: pl.DataFrame, limit: int) -> WrongRows | None:
+        rows = output.filter(pl.any_horizontal(output[c].is_null() for c in self.columns))
+        return WrongRows.first(_put_first(rows, self.columns), limit, len(self.columns))
 
 
 class Unique(_ColumnCheck):
@@ -75,6 +93,13 @@ class Unique(_ColumnCheck):
             duplicated_keys=keys,
             duplicated_rows=repeated.height,
         )
+
+    def _wrong_rows(self, output: pl.DataFrame, limit: int) -> WrongRows | None:
+        keys = output.select(self.columns).drop_nulls()
+        count = "_" * max(len(column) for column in self.columns) + "rows"  # cannot clash
+        repeated = keys.group_by(self.columns).agg(pl.len().alias(count)).filter(pl.col(count) > 1)
+        found = WrongRows.first(repeated, limit, len(self.columns) + 1)
+        return found and replace(found, columns=[*self.columns, "rows"])
 
 
 class ColumnExists(_ColumnCheck):
@@ -148,6 +173,28 @@ class _ValueCheck(Assertion):
         """Judge ``values``, or return None if their type is the wrong kind."""
         raise NotImplementedError
 
+    def wrong_rows(
+        self,
+        output: pl.DataFrame,
+        baseline: pl.DataFrame,  # noqa: ARG002
+        limit: int,
+    ) -> WrongRows | None:
+        if self.column not in output.columns:
+            return None
+        rows = output.filter(output[self.column].is_not_null())
+        wrong = self._wrong(rows[self.column])
+        if wrong is None:
+            return None
+        return WrongRows.first(_put_first(rows.filter(wrong), (self.column,)), limit, 1)
+
+    def _wrong(self, values: pl.Series) -> pl.Series | None:
+        """Which of ``values`` break the check, or None if their type is the wrong kind."""
+        raise NotImplementedError
+
+
+def _put_first(rows: pl.DataFrame, columns: tuple[str, ...]) -> pl.DataFrame:
+    return rows.select(*columns, *(c for c in rows.columns if c not in columns))
+
 
 def _one_kind(values: tuple[Scalar, ...]) -> tuple[Scalar, ...]:
     if not values:
@@ -166,18 +213,24 @@ class AllowedValues(_ValueCheck):
     values: Annotated[tuple[Scalar, ...], AfterValidator(_one_kind)]
 
     def _check(self, values: pl.Series) -> CheckOutcome | None:
+        wrong = self._wrong(values)
+        if wrong is None:
+            return None
+        bad = int(wrong.sum())
+        if not bad:
+            return CheckOutcome.passed("only allowed values")
+        return CheckOutcome.failed(
+            f"{bad} row(s) in {self.column} hold a value that is not allowed", disallowed_rows=bad
+        )
+
+    def _wrong(self, values: pl.Series) -> pl.Series | None:
         allowed = fit_values(self.values, values.dtype)
         if allowed is None:
             return None
         if isinstance(values.dtype, pl.Categorical):
             # Polars 1.30 prints a warning when two series number their categories differently.
             values, allowed = values.cast(pl.String), allowed.cast(pl.String)
-        bad = int((~values.is_in(allowed.implode())).sum())
-        if not bad:
-            return CheckOutcome.passed("only allowed values")
-        return CheckOutcome.failed(
-            f"{bad} row(s) in {self.column} hold a value that is not allowed", disallowed_rows=bad
-        )
+        return ~values.is_in(allowed.implode())
 
 
 def _limit(value: object) -> int | float:
@@ -209,8 +262,8 @@ class NumericRange(_ValueCheck):
         if values.dtype.is_float():
             nan = int(values.is_nan().sum())
             values = values.filter(values.is_not_nan())
-        below = 0 if self.min is None else _count_outside(values, self.min, below=True)
-        above = 0 if self.max is None else _count_outside(values, self.max, below=False)
+        below = 0 if self.min is None else int(_outside(values, self.min, below=True).sum())
+        above = 0 if self.max is None else int(_outside(values, self.max, below=False).sum())
         if not (below or above or nan):
             return CheckOutcome.passed("all values are in range")
         return CheckOutcome.failed(
@@ -220,8 +273,23 @@ class NumericRange(_ValueCheck):
             nan=nan,
         )
 
+    def _wrong(self, values: pl.Series) -> pl.Series | None:
+        if not values.dtype.is_numeric():
+            return None
+        wrong = values.is_nan() if values.dtype.is_float() else _all(values, answer=False)
+        if self.min is not None:
+            wrong |= _outside(values, self.min, below=True)
+        if self.max is not None:
+            wrong |= _outside(values, self.max, below=False)
+        return wrong
 
-def _count_outside(values: pl.Series, limit: int | float, *, below: bool) -> int:
+
+def _all(values: pl.Series, *, answer: bool) -> pl.Series:
+    return pl.Series([answer]).new_from_index(0, len(values))
+
+
+def _outside(values: pl.Series, limit: int | float, *, below: bool) -> pl.Series:
+    """Which of ``values`` are beyond the limit."""
     if values.dtype.is_float():
         # In the column's own type, so that 0.1 in a Float32 column is not above a limit of 0.1.
         bound = pl.Series([float(limit)]).cast(values.dtype)
@@ -232,24 +300,25 @@ def _count_outside(values: pl.Series, limit: int | float, *, below: bool) -> int
             outside = values <= bound if type(limit) is int and rounded < limit else values < bound
         else:
             outside = values >= bound if type(limit) is int and rounded > limit else values > bound
-        return int((outside | (values == (-math.inf if below else math.inf))).sum())
+        return outside | (values == (-math.inf if below else math.inf))
     if values.dtype.is_integer():
         # Whole numbers compare exactly: a float limit would round them above 2**53.
         whole = math.ceil(limit) if below else math.floor(limit)
         if values.is_empty():
-            return 0
+            return _all(values, answer=False)
         smallest, largest = cast("tuple[int, int]", (values.min(), values.max()))
         if smallest >= whole if below else largest <= whole:
-            return 0
+            return _all(values, answer=False)
         if largest < whole if below else smallest > whole:
-            return len(values)
+            return _all(values, answer=True)
         # Between two of the values, so the column's own type holds it.
         bound = pl.Series([whole], dtype=values.dtype)
-        return int(((values < bound) if below else (values > bound)).sum())
+        return (values < bound) if below else (values > bound)
     # shortcut: one Python comparison per Decimal value, as Polars overflows or rounds on some
     # limits; use a Polars expression if large Decimal columns prove slow.
     exact = Decimal(str(limit))
-    return sum(value < exact if below else value > exact for value in values)
+    beyond = [value < exact if below else value > exact for value in values]
+    return pl.Series(beyond, dtype=pl.Boolean)
 
 
 class SchemaMatches(Assertion):

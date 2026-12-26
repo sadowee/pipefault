@@ -80,8 +80,8 @@ def spark_project(
     return project
 
 
-def run(project: Project, **options: bool) -> SuiteReport:
-    return run_suite(load_config(project.config), **options)
+def run(project: Project, *, include_error_messages: bool = False) -> SuiteReport:
+    return run_suite(load_config(project.config), include_error_messages=include_error_messages)
 
 
 def only(report: SuiteReport) -> ScenarioResult:

@@ -49,7 +49,7 @@ _FIRST_LINE_WORDS = {
     Status.PASSED: "passed",
     Status.SKIPPED: "skipped: nothing was checked",
 }
-_GAP = Text(" ")  # Rich drops an indented line that is empty
+GAP = Text(" ")  # Rich drops an indented line that is empty
 _NOTICED = {True: "noticed by", False: "not noticed by", None: "no answer from"}
 
 Escape = Callable[[str], str]
@@ -204,46 +204,63 @@ def badge(status: SuiteStatus, text: str, label: str = "") -> RenderableType:
     style = (
         "bold white on red" if _COLOURS[status] == "red" else f"bold black on {_COLOURS[status]}"
     )
-    return _columns(Text(f" {label} ", style), Text(text, "bold"), gap=1)
+    return side_by_side(Text(f" {label} ", style), Text(text, "bold"), gap=1)
 
 
 def report_view(report: SuiteReport, *, marks: bool) -> RenderableType:
     """The verdict, then the clean input and each scenario with its problems beneath."""
-    baseline = report.baseline
-    problem = [Text(one_line(baseline.problem))] if baseline.problem else []
-    unchecked = ", nothing was checked" if baseline.status is Status.SKIPPED else ""
-    items = [
-        _Item(
-            baseline.status,
-            "clean input",
-            Text(f"{_baseline_rows(report)}{unchecked}"),
-            problem + _problems(baseline.assertions, baseline.pipeline_failure, marks),
-        )
-    ]
-    items += [_scenario(scenario, marks) for scenario in report.scenarios]
-    status = SuiteStatus.ERROR if _harness_failed(report) else report.status
+    items = result_items(report, marks=marks)
     what = f"{one_line(report.callable)} on {one_line(report.input.path)}"
-    parts = [Text(what, "dim"), _GAP, *_rows(items, marks), _GAP]
+    parts = [Text(what, "dim"), GAP, *_rows(items, marks), GAP]
     if report.not_run:
-        parts += [Text(f"Did not run: {', '.join(map(one_line, report.not_run))}"), _GAP]
+        parts += [Text(f"Did not run: {', '.join(map(one_line, report.not_run))}"), GAP]
     if report.drift:
         parts += [
             Text(f"Drift from {one_line(report.drift.reference.path)} (clean input)", "bold"),
-            _GAP,
-            *_rows([_drift(check) for check in report.drift.checks], marks),
-            _GAP,
+            GAP,
+            *_rows(drift_items(report), marks),
+            GAP,
         ]
     if report.scenarios and not _harness_failed(report):
         parts.append(_coloured_counts(scenario.status for scenario in report.scenarios))
     parts.append(Text(", ".join(run_facts(report, one_line)), "dim"))
-    return Group(badge(status, _first_line(report)), *(_indent(part, 1) for part in parts))
+    return Group(verdict(report), *(indent(part, 1) for part in parts))
 
 
-class _Item(NamedTuple):
+def verdict(report: SuiteReport) -> RenderableType:
+    status = SuiteStatus.ERROR if _harness_failed(report) else report.status
+    return badge(status, _first_line(report))
+
+
+class Item(NamedTuple):
+    """One result: a line, and what belongs beneath it."""
+
     status: Status
     name: str
     text: Text
     details: list[RenderableType]
+
+
+Tables = Mapping[tuple[str | None, int], RenderableType]
+"""What to show beneath a check, by scenario id, None for the clean input, and its position."""
+
+
+def result_items(report: SuiteReport, *, marks: bool, tables: Tables | None = None) -> list[Item]:
+    """The clean input and each scenario. With ``tables``, passed checks are listed too."""
+    baseline = report.baseline
+    problem = [Text(one_line(baseline.problem))] if baseline.problem else []
+    unchecked = ", nothing was checked" if baseline.status is Status.SKIPPED else ""
+    clean_input = Item(
+        baseline.status,
+        "clean input",
+        Text(f"{_baseline_rows(report)}{unchecked}"),
+        problem + _problems(None, baseline.assertions, baseline.pipeline_failure, marks, tables),
+    )
+    return [clean_input, *(_scenario(scenario, marks, tables) for scenario in report.scenarios)]
+
+
+def drift_items(report: SuiteReport) -> list[Item]:
+    return [_drift(check) for check in report.drift.checks] if report.drift else []
 
 
 def _first_line(report: SuiteReport) -> str:
@@ -274,16 +291,16 @@ def _first_line(report: SuiteReport) -> str:
     return ". ".join(sentences) + ("." if len(sentences) > 1 else "")
 
 
-def _scenario(scenario: ScenarioResult, marks: bool) -> _Item:
+def _scenario(scenario: ScenarioResult, marks: bool, tables: Tables | None) -> Item:
     text = Text(one_line(scenario.summary or scenario.type))
-    details = _problems(scenario.assertions, scenario.pipeline_failure, marks)
+    details = _problems(scenario.id, scenario.assertions, scenario.pipeline_failure, marks, tables)
     passed = sum(check.status is Status.PASSED for check in scenario.assertions)
     checks = f"check{'s' if passed != 1 else ''}"
     if passed == len(scenario.assertions) and passed:
         text.append(f", {passed} {checks} passed", "dim")
-    elif passed:
+    elif passed and tables is None:
         details.append(
-            _columns(_word(Status.PASSED, marks), Text(f"{passed} other {checks}", "dim"))
+            side_by_side(word(Status.PASSED, marks), Text(f"{passed} other {checks}", "dim"))
         )
     # With checks, the reason starts by counting them, which the lines above already show.
     reason = one_line(scenario.reason)
@@ -294,40 +311,49 @@ def _scenario(scenario: ScenarioResult, marks: bool) -> _Item:
         for noticed, words in _NOTICED.items()
         if (names := noticed_by(scenario, noticed, one_line))
     ]
-    return _Item(scenario.status, scenario.id, text, details)
+    return Item(scenario.status, scenario.id, text, details)
 
 
 def _problems(
-    checks: list[AssertionResult], failure: PipelineFailure | None, marks: bool
+    scenario_id: str | None,
+    checks: list[AssertionResult],
+    failure: PipelineFailure | None,
+    marks: bool,
+    tables: Tables | None,
 ) -> list[RenderableType]:
     lines: list[RenderableType] = [Text(_failure(failure, one_line), "dim")] if failure else []
-    for check in checks:
-        if check.status is not Status.PASSED:
+    places = list(enumerate(checks))
+    if tables is not None:
+        places.sort(key=lambda place: place[1].status is Status.PASSED)  # problems come first
+    for position, check in places:
+        if check.status is not Status.PASSED or tables is not None:
             nothing = "nothing was checked: " if check.status is Status.SKIPPED else ""
             text = f"{one_line(check.name)}: {nothing}{one_line(check.message)}"
-            lines.append(_columns(_word(check.status, marks), Text(text)))
+            lines.append(side_by_side(word(check.status, marks), Text(text)))
+        if tables and (table := tables.get((scenario_id, position))):
+            lines += [GAP, table, GAP]
     return lines
 
 
-def _drift(check: DriftCheckResult) -> _Item:
+def _drift(check: DriftCheckResult) -> Item:
     why = f"{_why_skipped(check)}: " if check.status is Status.SKIPPED else ""
-    return _Item(check.status, check.name, Text(f"{why}{one_line(check.message)}"), [])
+    return Item(check.status, check.name, Text(f"{why}{one_line(check.message)}"), [])
 
 
-def _rows(items: list[_Item], marks: bool) -> Iterable[RenderableType]:
+def _rows(items: list[Item], marks: bool) -> Iterable[RenderableType]:
     """One line for each item, and an empty line around those with details beneath."""
     names = [Text(one_line(item.name), "bold") for item in items]
     # A long name moves only its own text, so one of them does not squeeze every line.
     width = min(max(name.cell_len for name in names), 30)
     for index, (item, name) in enumerate(zip(items, names, strict=True)):
         if index and (item.details or items[index - 1].details):
-            yield _GAP
+            yield GAP
         name.pad_right(width - name.cell_len)
-        head = _columns(_word(item.status, marks), name, item.text)
-        yield Group(head, *(_indent(detail, 13 if marks else 11) for detail in item.details))
+        head = side_by_side(word(item.status, marks), name, item.text)
+        yield Group(head, *(indent(detail, 13 if marks else 11) for detail in item.details))
 
 
-def _word(status: Status, marks: bool) -> Text:
+def word(status: Status, marks: bool) -> Text:
     word = f"{_MARKS[status]} {status.value}" if marks else status.value
     return Text(word.ljust(9 if marks else 7), _COLOURS[status])
 
@@ -337,7 +363,7 @@ def _coloured_counts(statuses: Iterable[Status]) -> Text:
     return Text(", ").join(Text(part, _COLOURS[part.split()[1]]) for part in parts)
 
 
-def _columns(*cells: Text, gap: int = 2) -> RenderableType:
+def side_by_side(*cells: Text, gap: int = 2) -> RenderableType:
     """Cells side by side. In a narrow terminal, the last ones wrap within their column."""
     grid = Table.grid(padding=(0, gap))
     grid.add_column(no_wrap=True)
@@ -347,7 +373,7 @@ def _columns(*cells: Text, gap: int = 2) -> RenderableType:
     return grid
 
 
-def _indent(view: RenderableType, by: int) -> RenderableType:
+def indent(view: RenderableType, by: int) -> RenderableType:
     return Padding(view, (0, 0, 0, by), expand=False)
 
 
@@ -373,6 +399,6 @@ def failure_view(error: BaseException, *, include_error_messages: bool) -> Rende
         return badge(SuiteStatus.ERROR, title)
     return Group(
         badge(SuiteStatus.ERROR, "Nothing was run", "CONFIG ERROR"),
-        _GAP,
-        *(_indent(Text(line), 1) for line in lines),
+        GAP,
+        *(indent(Text(line), 1) for line in lines),
     )
