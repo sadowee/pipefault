@@ -241,8 +241,10 @@ class Item(NamedTuple):
     details: list[RenderableType]
 
 
-Tables = Mapping[tuple[str | None, int], RenderableType]
-"""What to show beneath a check, by scenario id, None for the clean input, and its position."""
+Tables = Mapping[tuple[str | None, int | None], RenderableType]
+"""What to show beneath a check, by scenario id, None for the clean input, and its position.
+
+The position is None for what belongs beneath the note that the output changed."""
 
 
 def result_items(report: SuiteReport, *, marks: bool, tables: Tables | None = None) -> list[Item]:
@@ -305,7 +307,8 @@ def _scenario(scenario: ScenarioResult, marks: bool, tables: Tables | None) -> I
     # With checks, the reason starts by counting them, which the lines above already show.
     reason = one_line(scenario.reason)
     if reason := reason.partition("; ")[2] if scenario.assertions else reason:
-        details.insert(0, Text(reason))
+        table = tables.get((scenario.id, None)) if tables else None
+        details[:0] = [Text(reason), GAP, table, GAP] if table else [Text(reason)]
     details += [
         Text(f"Drift checks: {words} {names}", "dim")
         for noticed, words in _NOTICED.items()

@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- `pipefault run -i` shows which rows changed when a scenario passes but its output differs from the clean run. Until now it only counted them.
+
 ## 0.6.0 (2026-12-26)
 
 - `engine: pandas` tests functions that take and return a pandas dataframe. Install it with `pipefault[pandas]`. An index with a name, as after `groupby`, counts as columns of the result. Tested on pandas 2.2 and 3.

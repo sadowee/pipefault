@@ -136,7 +136,7 @@ A refused result fails the scenario, and the report says why. Some habits of pan
 
 - **Blanks turn whole numbers into decimals.** After a `null_spike` on a column of whole numbers, `schema_matches` reports a changed type.
 - **NaN counts as null.** `not_null` finds it, and `numeric_range` ignores it.
-- **`groupby` leaves out rows with a blank key,** unless you pass `dropna=False`. The totals are then too low, but no blank reaches the result, so `not_null` passes. With `matches_baseline` in the config, the report says that the output changed.
+- **`groupby` leaves out rows with a blank key,** unless you pass `dropna=False`. The totals are then too low, but no blank reaches the result, so `not_null` passes. With `matches_baseline` in the config, the report says that the output changed, and [`pipefault run -i`](#see-the-wrong-rows) shows where.
 - **Some columns without any value count as text,** because pandas does not keep their type: dates, decimals, lists, and true/false that had blanks. After `empty_batch`, `schema_matches` can report that.
 - **Dates in a CSV file arrive as dates.** `pd.read_csv` leaves them as text unless you ask.
 - **An index that pandas saved in a Parquet file** arrives as a column.
@@ -225,7 +225,7 @@ A missing column makes a check fail, not error. A crash in your function under a
 
 ### Passing with changed output
 
-A scenario can pass every check while its output is different, for example when a gap in the data is filled with a wrong value. If the suite has a `matches_baseline` check that does not cover the scenario, the report compares the output anyway and adds what it found to the reason: `7 checks: 7 passed; the output differs from the clean run: values differ in cost (157 rows)`. This is information only and never changes a result or the exit code. With several, the one with the lowest tolerance is used. Without one there is no such comparison.
+A scenario can pass every check while its output is different, for example when a gap in the data is filled with a wrong value. If the suite has a `matches_baseline` check that does not cover the scenario, the report compares the output anyway and adds what it found to the reason: `7 checks: 7 passed; the output differs from the clean run: values differ in cost (157 rows)`. This is information only and never changes a result or the exit code. With several, the one with the lowest tolerance is used. Without one there is no such comparison. [`pipefault run -i`](#see-the-wrong-rows) shows the rows that changed.
 
 Many faults are meant to change the output. To limit how much, add a second `matches_baseline` with a tolerance. This one fails if any amount moves by more than 10%. A tolerance only applies to `Float32` and `Float64` values: nulls, other types and the set of rows must still match exactly.
 
@@ -394,6 +394,8 @@ An opened result lists its checks. A check that failed or gave a warning shows u
 | `matches_baseline` | The keys, the column, the clean value and the value with the fault. A missing, extra or repeated key gets one line with the number of rows on each side |
 | `unique` | Each repeated key and how often it occurs |
 | `not_null`, `allowed_values`, `numeric_range` | The rows that break the check, with as many columns as fit |
+
+A result that passed [with changed output](#passing-with-changed-output) shows the rows that changed too, as for `matches_baseline`.
 
 Other failures have no rows to show, for example a missing column: the message says what is wrong.
 
