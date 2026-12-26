@@ -3,9 +3,10 @@
 import io
 import os
 import sys
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import polars as pl
 import pytest
@@ -177,6 +178,60 @@ def test_a_column_polars_cannot_hold_is_named_without_its_values(values: Any) ->
         back(pd.DataFrame({"fine": [1, 2], "odd": values}))
 
     assert QUOTED not in str(caught.value)
+
+
+NOON = datetime(2026, 1, 2, 12)
+AWARE = NOON.replace(tzinfo=timezone(timedelta(hours=5)))
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize(
+    "values",
+    [
+        [date(2026, 1, 1), NOON],
+        [date(2026, 1, 1), pd.Timestamp(NOON)],
+        [NOON, AWARE],
+        [timedelta(1), 5],
+        [np.timedelta64(1, "D"), 5],
+        [1.5, True],
+        ["a", b"a"],
+        [UUID(int=1), UUID(int=2)],
+        [Decimal(10**40), Decimal(1)],
+    ],
+    ids=str,
+)
+def test_a_mixed_column_is_refused_in_any_order(values: list[Any], backwards: bool) -> None:
+    """Some of these convert, but lose a time or a time zone on the way."""
+    column = pd.Series([None, *(values[::-1] if backwards else values)], dtype=object)
+
+    with pytest.raises(BadReturnError, match="column 'odd'"):
+        back(pd.DataFrame({"odd": column}))
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([1, 2.5], pl.Float64),
+        ([Decimal("1.5"), 0], pl.Decimal(38, 1)),
+        ([np.int64(1), 2], pl.Int64),
+        ([pd.Timestamp(NOON), NOON], pl.Datetime("us")),
+        ([(1, 2), [3]], pl.List(pl.Int64)),
+    ],
+    ids=str,
+)
+def test_types_that_mix_without_a_loss_are_accepted(
+    values: list[Any], expected: pl.DataType
+) -> None:
+    result = back(pd.DataFrame({"fine": pd.Series(values, dtype=object)}))
+
+    assert result.schema == {"fine": expected}
+
+
+def test_categories_without_values_are_still_categories() -> None:
+    empty = pl.DataFrame({"a": pl.Series(["x"], dtype=pl.Categorical)}).clear()
+    engine = get_engine("pandas")
+
+    assert isinstance(engine.to_polars(engine.to_native(empty))["a"].dtype, pl.Categorical)
 
 
 def test_names_that_are_not_text_become_text() -> None:

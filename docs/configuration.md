@@ -129,7 +129,7 @@ Your function gets a copy with the types that `pd.read_parquet` gives, and may c
 | Any other index without a name, as after `describe()` | Refuses it. Name the index, or call `.reset_index(drop=True)` |
 | Column names in several levels, as after `.agg(["sum", "max"])` | Refuses it. Give each column one name |
 | Column names that are not text, as after `pivot` | Turns them into text |
-| A column with a mix of types, or of periods or intervals | Refuses it. Convert the column, for example with `.astype(str)` |
+| A column with a mix of types, such as dates and times, or of periods, intervals or other objects | Refuses it. Convert the column, for example with `.astype(str)` |
 | A Series | Refuses it. Call `.to_frame()` |
 
 A refused result fails the scenario, and the report says why. Some habits of pandas show up in the results:
@@ -137,7 +137,7 @@ A refused result fails the scenario, and the report says why. Some habits of pan
 - **Blanks turn whole numbers into decimals.** After a `null_spike` on a column of whole numbers, `schema_matches` reports a changed type.
 - **NaN counts as null.** `not_null` finds it, and `numeric_range` ignores it.
 - **`groupby` leaves out rows with a blank key,** unless you pass `dropna=False`. The totals are then too low, but no blank reaches the result, so `not_null` passes. With `matches_baseline` in the config, the report says that the output changed.
-- **A column of dates, decimals or lists without any value counts as text,** because pandas does not keep its type.
+- **Some columns without any value count as text,** because pandas does not keep their type: dates, decimals, lists, and true/false that had blanks. After `empty_batch`, `schema_matches` can report that.
 - **Dates in a CSV file arrive as dates.** `pd.read_csv` leaves them as text unless you ask.
 - **An index that pandas saved in a Parquet file** arrives as a column.
 

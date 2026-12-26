@@ -43,7 +43,7 @@ The config then has `engine: pandas`. Without the packages, the error says how t
 | Column names that are not text, as after `pivot` | Turned into text. Refused if two become the same |
 | Two columns with the same name | Refused |
 | A Series, or anything else that is not a DataFrame | Refused. For a Series, the hint is `.to_frame()` |
-| A column that Polars cannot hold, such as mixed numbers and text, or periods | Refused, naming the column and never a value |
+| A column that Polars cannot hold, such as mixed numbers and text, or periods. Also a mix that would convert with a loss, such as dates and times | Refused, naming the column and never a value |
 | NaN, NaT, `None` or `pd.NA` | Null |
 
 "Refused" is `BadReturnError`, as in the other engines: the function is at fault, and it is never taken for a deliberate rejection.
@@ -56,7 +56,7 @@ The docs say each of these:
 - **NaN counts as null,** so `not_null` finds it and `numeric_range` does not.
 - **pandas drops blank keys when it groups,** unless told `dropna=False`. No blank reaches the result, but the totals are lower. `not_null` passes, and the report notes that the output differs.
 - **Dates in a CSV arrive as dates.** `pd.read_csv` alone leaves them as text.
-- **A column of dates, decimals or lists without any value counts as text.** pandas keeps no type for it. Found while building.
+- **A column of dates, decimals, lists, or true/false with blanks counts as text once it has no values.** pandas keeps no type for it. Found while building.
 - **An index saved in a Parquet file by pandas** arrives as a column.
 
 ## Approaches

@@ -3,12 +3,30 @@
 from __future__ import annotations
 
 from collections import Counter
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
+import numpy as np
 import polars as pl
 
 from pipefault.engines.polars import PolarsEngine
 from pipefault.errors import BadReturnError, ConfigError
+
+# What a column of Python objects may hold, one kind at a time. The first match counts, as a
+# datetime is also a date. PyArrow converts some mixes too, and then drops a time or a time zone.
+_KINDS: tuple[tuple[type, ...], ...] = (
+    (bool, np.bool_),
+    (timedelta, np.timedelta64),
+    (int, float, Decimal, np.integer, np.floating),
+    (str,),
+    (bytes,),
+    (datetime,),
+    (date,),
+    (time,),
+    (list, tuple, np.ndarray),
+    (dict,),
+)
 
 
 class PandasEngine(PolarsEngine):
@@ -100,16 +118,33 @@ def _to_series(name: str, column: Any) -> pl.Series:
     dtype = column.dtype
     held = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
     # Newer versions of Polars keep these as numbers with a label that no check understands.
-    if isinstance(held, pd.PeriodDtype | pd.IntervalDtype):
+    if isinstance(held, pd.PeriodDtype | pd.IntervalDtype) or (
+        pd.api.types.is_object_dtype(dtype) and not _is_one_kind(column)
+    ):
         raise _cannot_hold(name, dtype)
+    if isinstance(dtype, pd.CategoricalDtype) and dtype.categories.empty:
+        return pl.Series([None] * len(column), dtype=pl.Categorical)
     try:
         # A copy, in case the user's code keeps the frame and edits it later.
         series = pl.Series(pl.from_pandas(column.copy()))
-    except Exception as error:  # its text can quote a value
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:  # Polars panics are not Exceptions. The text can quote a value.
         raise _cannot_hold(name, dtype) from error
     if isinstance(series.dtype, pl.Decimal):  # its precision follows the largest value
         series = series.cast(pl.Decimal(38, series.dtype.scale))
     return series
+
+
+def _is_one_kind(column: Any) -> bool:
+    values = column.dropna()
+    kinds = {
+        next((kind for kind in _KINDS if issubclass(found, kind)), None)
+        for found in set(map(type, values))
+    }
+    if kinds == {(datetime,)}:
+        return len({value.tzinfo is None for value in values}) == 1
+    return len(kinds) < 2 and None not in kinds
 
 
 def _cannot_hold(name: str, dtype: Any) -> BadReturnError:
