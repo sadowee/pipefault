@@ -138,14 +138,23 @@ assertions:
 **4. Run it** with `pipefault run`:
 
 ```text
-pipefault: failed
-Of 2 scenarios: 1 failed, 1 passed.
-  failed  duplicate_rows: Appended copies of 5 rows. 2 checks: 1 failed, 1 passed
-      failed: matches_baseline(customer_id): values differ in revenue (4 rows)
-  passed  cast_column: Converted column 'amount' from Float64 to String. rejected the faulted input with InvalidOperationError, as expected
-      Pipeline failure: InvalidOperationError at pipelines/orders.py:6
-Baseline (clean input): passed. 100 rows in, 10 rows out.
+ FAILED  1 of 2 scenarios failed
+ pipelines.orders:transform on data/orders.parquet
+
+ ✓ passed   clean input     100 rows in, 10 rows out
+
+ ✗ failed   duplicate_rows  Appended copies of 5 rows
+              ✗ failed   matches_baseline(customer_id): values differ in revenue (4 rows)
+              ✓ passed   1 other check
+
+ ✓ passed   cast_column     Converted column 'amount' from Float64 to String
+              rejected the faulted input with InvalidOperationError, as expected
+              InvalidOperationError at pipelines/orders.py:6
+
+ 1 failed, 1 passed
 ```
+
+In a terminal, results are in colour. Set `NO_COLOR=1` to turn that off.
 
 Every customer is still unique, so an ordinary check passes. But four customers now have the wrong revenue. Counting each order once fixes it:
 
@@ -282,11 +291,11 @@ python -m benchmarks.run --seed 0 --trials 1000
 
 | What you see | What to do |
 |---|---|
-| `baseline invalid, no faults were tested` | Your function or a check fails on clean input. The `Baseline` lines at the end say which. Checks look at your function's *output*, so they need output column names |
+| `BASELINE INVALID` | Your function or a check fails on clean input. The lines under `clean input` say which. Checks look at your function's *output*, so they need output column names |
 | `column '...' is not in the input` | Faults change the *input*, so they need input column names |
 | `gives different results on identical input` | `matches_baseline` needs repeatable output. Remove random values and current times from it |
 | `no assertion applies to this scenario` | Add a check that covers it. By default, `matches_baseline` covers only repeated and shuffled rows. A `scenarios` list replaces that default, so name every scenario you want compared, including those |
-| `skipped (nothing was checked)` | The output had no values to check. To forbid empty output, add `row_count` with `min: 1` |
+| `skipped`, `nothing was checked` | The output had no values to check. To forbid empty output, add `row_count` with `min: 1` |
 | An error without its details | Run again with `--include-error-messages`. The text can quote your data |
 
 Paths and imports start from the config file's folder. Each run writes `report.json` and `report.md` to `.pipefault/runs/` there.

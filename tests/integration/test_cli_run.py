@@ -1,12 +1,15 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+from io import StringIO
 from pathlib import Path
 
 import polars as pl
 import pytest
+import typer
 from tests.conftest import CHECKS, MakeProject, Project
 from typer.testing import CliRunner, Result
 
@@ -34,7 +37,7 @@ def test_success_exits_0_and_writes_both_reports(make_project: MakeProject) -> N
     result = run(project)
 
     assert result.exit_code == 0
-    assert "pipefault: passed" in result.stdout
+    assert result.stdout.startswith(" PASSED  1 of 1 scenario passed")
     assert [path.name for path in reports(project)] == ["report.json", "report.md"]
     assert json.loads(reports(project)[0].read_text())["status"] == "passed"
     assert reports(project)[1].parent.name in result.stdout
@@ -58,6 +61,90 @@ def test_a_name_the_console_cannot_show_does_not_change_the_result(
 
     assert (result.returncode, result.stderr) == (1, b"")
     assert b"unique(z\\u0142)" in result.stdout
+    assert b"\n failed   duplicate_rows  " in result.stdout.replace(b"\r", b"")
+
+
+class Terminal(StringIO):
+    encoding = "utf-8"
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("no_color", [False, True])
+def test_colour_is_for_terminals_unless_turned_off(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, no_color: bool
+) -> None:
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "60")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    if no_color:
+        monkeypatch.setenv("NO_COLOR", "1")
+    screen = Terminal()
+    monkeypatch.setattr(sys, "stdout", screen)
+    project = make_project()
+
+    with pytest.raises(typer.Exit):
+        cli.run(project.config)
+
+    shown = screen.getvalue()
+    assert "passed" in shown
+    assert ("[32m" in shown) is not no_color
+    *lines, saved = re.sub(r"\x1b\[[\d;]*m", "", shown).splitlines()
+    assert max(map(len, lines)) <= 60
+    assert Path(saved.removeprefix(" Report  ")).is_file()  # whole, so that it can be copied
+
+
+def test_a_tiny_terminal_still_shows_the_reason(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "20")
+    screen = Terminal()
+    monkeypatch.setattr(sys, "stdout", screen)
+
+    with pytest.raises(typer.Exit):
+        cli.run(make_project(assertions=UNIQUE).config)
+
+    assert "unique(order_id): " in screen.getvalue()
+
+
+def test_errors_in_a_terminal_go_to_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    out, err = Terminal(), Terminal()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+
+    with pytest.raises(typer.Exit):
+        cli.run(Path("nope.yaml"))
+
+    assert "CONFIG ERROR" in err.getvalue()
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    ("options", "code"),
+    [({}, 0), ({"assertions": UNIQUE}, 1), ({"scenarios": "  - {type: nope}"}, 2)],
+)
+def test_closed_output_does_not_change_the_exit_code(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, options: dict[str, str], code: int
+) -> None:
+    """Python has no stdout or stderr when a job starts with them closed."""
+    project = make_project(**options)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+
+    with pytest.raises(typer.Exit) as exit_:
+        cli.run(project.config)
+
+    assert exit_.value.exit_code == code
+
+
+def test_nothing_is_coloured_when_piped(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORCE_COLOR", "1")  # some build servers set it for every tool
+
+    assert "\x1b" not in run(make_project()).output
 
 
 def test_a_blocking_failure_exits_1(make_project: MakeProject) -> None:
@@ -66,7 +153,7 @@ def test_a_blocking_failure_exits_1(make_project: MakeProject) -> None:
     result = run(project)
 
     assert result.exit_code == 1
-    assert "pipefault: failed" in result.stdout
+    assert result.stdout.startswith(" FAILED  1 of 1 scenario failed")
     assert len(reports(project)) == 2
 
 
@@ -76,7 +163,7 @@ def test_a_config_mistake_exits_2_and_writes_nothing(make_project: MakeProject) 
     result = run(project)
 
     assert result.exit_code == 2
-    assert "scenarios[0].fraction" in result.stderr
+    assert result.stderr.startswith(" CONFIG ERROR  Nothing was run\n\n scenarios[0].fraction: ")
     assert result.stdout == ""
     assert reports(project) == []
 
@@ -123,7 +210,7 @@ def test_an_invalid_baseline_exits_3(make_project: MakeProject) -> None:
     result = run(make_project("raise ValueError('SECRET-7')"))
 
     assert result.exit_code == 3
-    assert "baseline invalid" in result.stdout
+    assert result.stdout.startswith(" BASELINE INVALID ")
 
 
 def test_a_harness_error_exits_4(
@@ -170,7 +257,7 @@ def test_a_panic_outside_the_pipeline_exits_4(
     def panic(*_: object) -> None:
         raise pl.exceptions.PanicException("SECRET-7")
 
-    monkeypatch.setattr(cli, "render_console", panic)
+    monkeypatch.setattr(cli, "report_view", panic)
 
     result = run(make_project())
 
@@ -259,7 +346,7 @@ def test_an_unwritable_github_summary_does_not_change_the_verdict(
 
     assert result.exit_code == exit_code
     assert "could not write the GitHub summary" in result.stderr
-    assert "pipefault: " in result.stdout
+    assert "clean input" in result.stdout
 
 
 def test_an_ordinary_mistake_does_not_suggest_a_hidden_error(make_project: MakeProject) -> None:

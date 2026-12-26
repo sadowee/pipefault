@@ -45,7 +45,7 @@ def test_the_untouched_starter_runs_once_its_pipeline_and_data_exist() -> None:
     result = invoke("run")
 
     assert result.exit_code == 0, result.output
-    assert "pipefault: passed" in result.stdout
+    assert result.stdout.startswith(" PASSED ")
 
 
 def test_an_existing_file_is_never_overwritten() -> None:

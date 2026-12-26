@@ -1,6 +1,7 @@
 """Drift checks compare the input with a reference (design section 3.1, item 5)."""
 
 import json
+import re
 import sys
 from typing import Any
 
@@ -91,6 +92,11 @@ def test_drift_blocks_only_when_asked(
 
     assert (only(report).status, report.status, report.exit_code) == (status, status, code)
     assert [scenario.status for scenario in report.scenarios] == ["passed"]
+    first_line = render_console(report).splitlines()[0]
+    drift = (
+        f" {status.upper()}  Drift checks on the clean input: 1 {status}. 1 of 1 scenario passed."
+    )
+    assert first_line.startswith(drift)
 
 
 def test_an_invalid_baseline_wins_over_drift(make_project: MakeProject) -> None:
@@ -114,8 +120,8 @@ def test_too_few_rows_is_not_a_pass(make_project: MakeProject) -> None:
 
     result = only(report)
     assert (result.status, result.outcome) == (Status.SKIPPED, "not_enough_data")
-    for render in (render_console, render_markdown):
-        assert "skipped (not enough data)" in render(report)
+    assert "skipped (not enough data)" in render_markdown(report)
+    assert re.search(r"skipped +ks\(amount\) +not enough data: ", render_console(report))
 
 
 def test_comparing_the_input_with_itself_checks_nothing(make_project: MakeProject) -> None:
@@ -276,7 +282,7 @@ def test_reports_show_the_numbers_and_what_was_noticed(make_project: MakeProject
     message = only(report).message
     assert message.startswith("D 0.")
     assert "400 and 400 rows" in message
-    assert f"passed  ks(amount): {message}" in console
+    assert f" passed   ks(amount)  {message}\n" in console
     assert f"- passed: ks(amount): {message}" in markdown
     lines = console.splitlines()
     for scenario, words in (
@@ -284,9 +290,9 @@ def test_reports_show_the_numbers_and_what_was_noticed(make_project: MakeProject
         ("shuffle_rows", "not noticed by"),
         ("drop_column", "no answer from"),
     ):
-        start = next(i for i, line in enumerate(lines) if f"  {scenario}: " in line)
+        start = next(i for i, line in enumerate(lines) if f"  {scenario} " in line)
         seen = next(line for line in lines[start:] if "Drift checks: " in line)
-        assert seen == f"      Drift checks: {words} ks(amount)"
+        assert seen == f"            Drift checks: {words} ks(amount)"
     assert "| numeric_shift | ks(amount) |  |  |" in markdown
     assert "| shuffle_rows |  | ks(amount) |  |" in markdown
     assert "| drop_column |  |  | ks(amount) |" in markdown

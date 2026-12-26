@@ -51,8 +51,8 @@ def test_the_demo_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     result = demo(tmp_path, monkeypatch)
 
     assert result.exit_code == 0
-    assert "pipefault: failed" in result.stdout
-    assert "pipefault: passed" in result.stdout
+    assert "\n FAILED  2 of 2 scenarios failed\n" in result.stdout
+    assert "\n PASSED  2 of 2 scenarios passed\n" in result.stdout
     written = sorted((tmp_path / ".pipefault/demo/runs").glob("*/report.json"))
     assert {json.loads(p.read_text())["status"] for p in written} == {"failed", "passed"}
 
