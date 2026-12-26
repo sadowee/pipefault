@@ -195,7 +195,8 @@ def _suggest(function: str, data: Path, engine: str, config: Path) -> Suggestion
         _show_error(str(error))
         raise typer.Exit(EXIT_CODES[SuiteStatus.BASELINE_INVALID]) from error
     except ConfigError as error:
-        _show_error(error.message)
+        about = f"--engine {engine}: " if error.path == "pipeline.engine" else ""
+        _show_error(f"{about}{error.message}")
         raise typer.Exit(EXIT_CONFIG_ERROR) from error
     except BaseException as error:  # Polars panics are not Exceptions
         _show(failure_view(error, include_error_messages=False), err=True)

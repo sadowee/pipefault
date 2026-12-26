@@ -1,3 +1,4 @@
+import sys
 import textwrap
 import uuid
 from collections.abc import Callable
@@ -217,7 +218,20 @@ def test_mistakes_in_the_command(
     assert not Path("pipefault.yaml").exists()
 
 
+def test_without_pyspark_the_message_says_what_needs_it(
+    pipeline: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    function = pipeline()
+    monkeypatch.setitem(sys.modules, "pyspark", None)
+
+    result = invoke("init", function, "data/orders.parquet", "--engine", "spark")
+
+    assert result.exit_code == 2
+    assert "--engine spark: needs PySpark" in result.stderr
+
+
 @pytest.mark.spark
+@pytest.mark.usefixtures("spark_engine")
 def test_a_function_for_spark(pipeline: Callable[..., str]) -> None:
     function = pipeline("return df.groupBy('customer_id').sum('amount')")
 
