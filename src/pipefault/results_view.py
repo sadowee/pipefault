@@ -13,6 +13,7 @@ import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from itertools import chain
+from typing import Any
 
 import typer
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
@@ -81,6 +82,8 @@ class _View:
     ) -> None:
         self.tables = {place: _Table(rows) for place, rows in wrong_rows.items()}
         self.items = result_items(report, marks=marks, tables=self.tables) + drift_items(report)
+        widest = max(Text(one_line(item.name)).cell_len for item in self.items)
+        self.name_width = min(widest, _WIDEST_CELL)
         self.verdict = verdict(report)
         self.marks = marks
         self.selected = next(
@@ -152,8 +155,7 @@ class _View:
         is_selected = index == self.selected
         is_narrow = width < 56
         name = Text(one_line(item.name), "bold")
-        widest = max(Text(one_line(other.name)).cell_len for other in self.items)
-        name.pad_right(min(widest, _WIDEST_CELL) - name.cell_len)
+        name.pad_right(self.name_width - name.cell_len)
         status = Text.assemble("> " if is_selected else "  ", word(item.status, self.marks))
         cells = [status, name] if is_narrow else [status, name, item.text]
         style = Style(reverse=True) if is_selected else None
@@ -165,7 +167,7 @@ class _View:
             if not details:
                 details = [Text("Nothing more to show.", "dim")]
             beneath = Group(GAP, *(indent(detail, 4) for detail in details), GAP)
-            for limit in (10, 7, 5, 3, 2, 1):  # fewer wrong rows, if all is visible then
+            for limit in (10, 7, 5, 3, 2, 1, 10):  # fewer wrong rows, if all is visible then
                 for table in self.tables.values():
                     table.limit = limit
                 below = console.render_lines(beneath, options)
@@ -184,17 +186,21 @@ class _Table:
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         rows, shown = self.rows, self.rows.rows[: self.limit]
-        cells = [[_cell(value) for value in line] for row in shown for line in row]
+        cells = [_cells(line, rows.compared) for row in shown for line in row]
         names = [Text(one_line(name)) for name in rows.columns]
         grid = Table.grid(padding=(0, 2))
         used = fitting = 0
         for name, *values in zip(names, *cells, strict=True):
-            used += min(max(cell.cell_len for cell in (name, *values)), _WIDEST_CELL)
-            if fitting >= rows.essential and used > options.max_width:
-                break
-            used += 2
+            widest = max(cell.cell_len for cell in (name, *values))
+            if fitting < rows.essential:
+                grid.add_column(overflow="fold")
+            else:
+                widest = min(widest, _WIDEST_CELL)
+                if used + widest > options.max_width:
+                    break
+                grid.add_column(no_wrap=True, overflow="ellipsis", max_width=_WIDEST_CELL)
+            used += widest + 2
             fitting += 1
-            grid.add_column(no_wrap=True, overflow="ellipsis", max_width=_WIDEST_CELL)
         for name in names:
             name.stylize("dim")
         for line in (names, *cells):
@@ -213,12 +219,22 @@ class _Table:
             yield Text(f"and {' and '.join(more)}", "dim")
 
 
+def _cells(line: tuple[Any, ...], compared: bool) -> list[Text]:
+    cells = [_cell(value) for value in line]
+    if compared and line[-2] != line[-1] and cells[-2].plain == cells[-1].plain:
+        # They differ in a way that is cut off or cannot be seen, so show exactly that part.
+        exact = [repr(value) for value in line[-2:]]
+        start = max(0, len(os.path.commonprefix(exact)) - 20)  # noqa: RUF071 - not paths
+        cells[-2:] = [Text(("…" if start else "") + one_line(e[start:][:200])) for e in exact]
+    return cells
+
+
 def _cell(value: object) -> Text:
     if value is None:
         return Text("null", "dim")
     # Twelve digits show every difference that matters, without the noise of 0.1 + 0.2.
     text = f"{value:.12g}" if isinstance(value, float) else str(value)
-    text = one_line(text[:200])
+    text = one_line(text if len(text) <= 200 else f"{text[:200]}…")
     return Text(text if text and text == text.strip() else f'"{text}"')
 
 

@@ -12,7 +12,9 @@ from pipefault.assertions.base import (
     CheckOutcome,
     Detail,
     WrongRows,
+    first_rows,
     missing_columns,
+    python_values,
 )
 from pipefault.scenarios.base import Names, Scenario
 
@@ -75,14 +77,16 @@ class MatchesBaseline(Assertion):
             ],
             how="diagonal",
         )
-        first = WrongRows.first(wrong.select(*keys, position), limit, len(keys))
-        if first is None:
+        if wrong.is_empty():
             return None
+        first = first_rows(wrong.select(*keys, position), limit)
 
         rows: list[list[tuple[Any, ...]]] = []
-        for [(*key, pair)] in first.rows:
+        for index in range(first.height):
+            one = first[index : index + 1]
+            key = [python_values(one[name])[0] for name in keys]
+            pair = one[position][0]
             if pair is None:
-                one = pl.DataFrame([key], schema=wrong.select(keys).schema, orient="row")
                 before, after = (
                     frame.join(one, on=keys, how="semi", nulls_equal=True).height
                     for frame in (baseline, output)
@@ -92,13 +96,18 @@ class MatchesBaseline(Assertion):
             left, right = found.pairs.select(found.left_index, found.right_index).row(pair)
             rows.append(
                 [
-                    (*key, column, baseline[column][right], output[column][left])
+                    (
+                        *key,
+                        column,
+                        *python_values(baseline[column][right : right + 1]),
+                        *python_values(output[column][left : left + 1]),
+                    )
                     for column, matches in found.matches.items()
                     if not matches[pair]
                 ]
             )
         columns = [*keys, "column", "clean", "with fault"]
-        return WrongRows(columns, rows, first.total, len(columns))
+        return WrongRows(columns, rows, wrong.height, len(columns), compared=True)
 
     def _column_problem(self, output: pl.DataFrame, baseline: pl.DataFrame) -> CheckOutcome | None:
         expected = dict.fromkeys([*baseline.columns, *self.keys])

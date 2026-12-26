@@ -739,6 +739,18 @@ def test_wrong_rows_are_collected_apart_from_the_report(make_project: MakeProjec
     assert report.scenarios == run(project).scenarios
 
 
+def test_wrong_rows_of_a_warning_are_collected(make_project: MakeProject) -> None:
+    project = make_project(
+        assertions="\n  - {type: unique, columns: [order_id], blocking: false}\n",
+        scenarios="  - {type: duplicate_rows, fraction: 0.2}",
+    )
+
+    report, rows = collect(project)
+
+    assert only(report).status is Status.WARNING
+    assert list(rows) == [("duplicate_rows", 0)]
+
+
 def test_wrong_rows_of_the_clean_input_are_collected(make_project: MakeProject) -> None:
     frame = ORDERS.with_columns(order_id=pl.lit(7))
 

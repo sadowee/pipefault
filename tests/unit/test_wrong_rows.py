@@ -65,6 +65,29 @@ def test_the_limit_counts_rows_and_not_lines() -> None:
     assert (found.total, len(found.rows)) == (3, 2)
 
 
+@pytest.mark.parametrize("dtype", [pl.Datetime("ns"), pl.Datetime("ns", "Asia/Tokyo")])
+def test_nanoseconds_are_not_lost(dtype: pl.DataType) -> None:
+    times = pl.Series("t", [1, 2, 3]).cast(dtype)
+    clean = pl.DataFrame(
+        {"t": times, "seen": times, "took": pl.Series([1, 2, 3], dtype=pl.Duration("ns"))}
+    )
+    output = clean.with_columns(clean["seen", "took"].reverse()).filter(pl.Series([1, 1, 0]) == 1)
+
+    found = flat(MatchesBaseline(keys=("t",)).wrong_rows(output, clean, 10))
+
+    assert [line[1] for line in found] == ["seen", "took", "(number of rows)"]
+    assert found[2][2:] == (1, 0)
+    for line in found:
+        assert line[2] != line[3]
+        assert ":00:00.00000000" in line[0]
+
+
+def test_lists_are_shown_as_lists() -> None:
+    clean = pl.DataFrame({"id": ["a"], "tags": [["x", "y"]]})
+    output = pl.DataFrame({"id": ["a"], "tags": [["x", "z"]]})
+    assert flat(MATCHES.wrong_rows(output, clean, 10)) == [("a", "tags", ["x", "y"], ["x", "z"])]
+
+
 def test_unique_shows_each_repeated_key_and_how_often() -> None:
     output = pl.DataFrame({"times": ["b", "a", "b", None, None, "c", "a", "b"]})
     found = Unique(columns=("times",)).wrong_rows(output, CLEAN, 10)

@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from io import StringIO
 from pathlib import Path
 
 import polars as pl
@@ -61,6 +62,21 @@ def test_without_a_terminal_nothing_runs(make_project: MakeProject, option: str)
     assert result.exit_code == 2
     assert "needs a terminal" in result.stderr
     assert result.stdout == ""
+    assert reports(project) == []
+
+
+@pytest.mark.parametrize("missing", ["keyboard", "screen", "abilities"])
+def test_half_a_terminal_is_not_enough(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    use_terminal(monkeypatch)
+    if missing == "abilities":
+        monkeypatch.setenv("TERM", "dumb")
+    else:
+        monkeypatch.setattr(sys, "stdin" if missing == "keyboard" else "stdout", StringIO())
+    project = make_project()
+
+    assert exit_code(project, interactive=True) == 2
     assert reports(project) == []
 
 
@@ -133,6 +149,12 @@ def test_a_failed_run_in_a_terminal_mentions_the_view(
     project = make_project(assertions=CHECKS + UNIQUE)
     exit_code(project, interactive=False)
     assert screen.getvalue().endswith(f" Look closer: pipefault run -i -c {project.config}\n")
+
+
+@needs_unix
+def test_the_mentioned_command_can_be_pasted() -> None:
+    assert cli._quoted(Path("a&b/$x.yaml")) == "'a&b/$x.yaml'"
+    assert cli._quoted(Path("a/b.yaml")) == "a/b.yaml"
 
 
 def test_a_passing_run_does_not_mention_the_view(

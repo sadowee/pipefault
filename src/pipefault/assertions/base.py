@@ -49,16 +49,32 @@ class WrongRows:
     total: int
     essential: int
     """How many of the columns, from the left, matter most where there is no room for all."""
+    compared: bool = False
+    """Whether the last two columns are a value before and after, so they must look different."""
 
     @classmethod
     def first(cls, rows: pl.DataFrame, limit: int, essential: int) -> WrongRows | None:
         """The first rows in the order of their values, so that every run shows the same ones."""
         if rows.is_empty():
             return None
-        with suppress(pl.exceptions.PolarsError):  # some types have no order
-            rows = rows.sort(rows.columns)
-        lines = rows.head(limit).rows()
+        lines = zip(*(python_values(s) for s in first_rows(rows, limit)), strict=True)
         return cls(rows.columns, [[line] for line in lines], rows.height, essential)
+
+
+def first_rows(rows: pl.DataFrame, limit: int) -> pl.DataFrame:
+    with suppress(pl.exceptions.PolarsError):  # some types have no order
+        rows = rows.sort(rows.columns)
+    return rows.head(limit)
+
+
+def python_values(values: pl.Series) -> list[Any]:
+    """The values, with nanoseconds as text because Python's own types would drop them."""
+    dtype = values.dtype
+    if isinstance(dtype, pl.Duration) and dtype.time_unit == "ns":
+        values = values.dt.to_string()
+    elif dtype == pl.Time or (isinstance(dtype, pl.Datetime) and dtype.time_unit == "ns"):
+        values = values.cast(pl.String)
+    return values.to_list()
 
 
 class Assertion(BaseModel):

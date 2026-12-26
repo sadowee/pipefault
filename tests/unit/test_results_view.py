@@ -14,7 +14,14 @@ from tests.unit.test_reporting import check, failed_report, invalid_report, repo
 
 from pipefault import results_view
 from pipefault.assertions.base import WrongRows
-from pipefault.models import PipelineFailure, Status, SuiteReport, SuiteStatus
+from pipefault.models import (
+    DriftCheckResult,
+    DriftReport,
+    PipelineFailure,
+    Status,
+    SuiteReport,
+    SuiteStatus,
+)
 from pipefault.reporting import render_console, render_json, render_markdown
 from pipefault.results_view import show_results
 
@@ -147,6 +154,53 @@ def test_fewer_wrong_rows_are_shown_if_that_makes_them_fit() -> None:
     assert selected(last(failed_report(), "open", "down", rows={PLACE: tall}, height=20)) == "nulls"
 
 
+def test_no_wrong_row_is_left_out_if_the_result_is_too_tall_anyway() -> None:
+    checks = [check(status=Status.FAILED), *(check(name=f"check_{i}") for i in range(30))]
+    tall = report(scenarios=[scenario(status=Status.FAILED, assertions=checks)])
+    rows = WrongRows(["id"], [[(f"row-{i}",)] for i in range(10)], total=10, essential=1)
+    shown = frames(tall, "open", *["down"] * 40, rows={("duplicate_rows", 0): rows}, height=20)
+    text = "\n".join("\n".join(frame) for frame in shown)
+    assert all(f"row-{i} " in text for i in range(10))
+
+
+def compared(*line: Any) -> WrongRows:
+    names = [*(f"key_{i}" for i in range(len(line) - 3)), "column", "clean", "with fault"]
+    return WrongRows(names, [[line]], total=1, essential=len(names), compared=True)
+
+
+@pytest.mark.parametrize("width", [40, 60, 80])
+def test_what_matters_wraps_and_is_never_cut(width: int) -> None:
+    line = ("europe-west", "customer-0001", "2024-01-31", "revenue", 5621234.75, 6941234.16)
+    text = last(failed_report(), "open", rows={PLACE: compared(*line)}, width=width, height=80)
+    table = text[text.index("key") : text.index("unique(")]
+    assert "\u2026" not in table
+    letters = re.sub(r"\s|│", "", table)
+    assert sorted(letters.replace("✓passed", "")) == sorted(
+        "".join(["key_0key_1key_2columncleanwithfault", *map(str, line)])
+    )
+
+
+@pytest.mark.parametrize(
+    ("clean", "faulted", "shown"),
+    [
+        (1234567890123.0, 1234567890124.0, ["1234567890123.0", "1234567890124.0"]),
+        ("a b", "a\xa0b", ["'a b'", r"'a\xa0b'"]),
+        (None, "null", ["None", "'null'"]),
+        ("x" * 300 + "1", "x" * 300 + "2", ["x1'", "x2'"]),
+    ],
+)
+def test_two_values_that_differ_never_look_the_same(
+    clean: object, faulted: object, shown: list[str]
+) -> None:
+    text = last(failed_report(), "open", rows={PLACE: compared("k", "c", clean, faulted)})
+    assert all(value in text for value in shown)
+
+
+def test_two_equal_counts_stay_as_they_are() -> None:
+    text = last(failed_report(), "open", rows={PLACE: compared("k", "(number of rows)", 2, 2)})
+    assert re.search(r"\(number of rows\) +2 +2 ", text)
+
+
 def test_every_line_of_a_tall_open_row_can_be_reached() -> None:
     checks = [check(name=f"check_{i}") for i in range(20)]
     tall = report(scenarios=[scenario(assertions=checks), scenario("after")])
@@ -217,8 +271,17 @@ def test_drift_checks_and_crashes_are_rows_too() -> None:
         reason="the transformation raised KeyError",
         pipeline_failure=PipelineFailure(exception_type="KeyError", location="o.py:3"),
     )
-    text = last(report(SuiteStatus.FAILED, scenarios=[crashed]), "open")
-    assert "KeyError at o.py:3" in text
+    result = report(SuiteStatus.FAILED, scenarios=[crashed])
+    assert "KeyError at o.py:3" in last(result, "open")
+
+    drifted = DriftCheckResult(
+        name="psi(amount)", type="psi", column="amount", settings={}, outcome=None,
+        message="PSI 0.4", reference_rows=9, current_rows=9, status=Status.FAILED, blocking=True,
+    )  # fmt: skip
+    drift = DriftReport(reference=result.input, checks=[drifted])
+    text = last(result.model_copy(update={"drift": drift}), "down")
+    assert "PSI 0.4" in text
+    assert selected(text) == "psi(amount)"
 
 
 def test_windows_keys(monkeypatch: pytest.MonkeyPatch) -> None:
