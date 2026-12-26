@@ -141,7 +141,7 @@ assertions:
     keys: [customer_id]
 ```
 
-**4. Run it** with `pipefault run`:
+**4. Run it** with `pipefault run`. The config above gives:
 
 ```text
  FAILED  1 of 2 scenarios failed
