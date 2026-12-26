@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
-## Unreleased
+## 0.6.0 (2026-12-26)
 
 - `engine: pandas` tests functions that take and return a pandas dataframe. Install it with `pipefault[pandas]`. An index with a name, as after `groupby`, counts as columns of the result. Tested on pandas 2.2 and 3.
 - A result that pipefault cannot use, such as a `LazyFrame`, now comes with its reason in every report. It holds no data, and used to need `--include-error-messages`.
