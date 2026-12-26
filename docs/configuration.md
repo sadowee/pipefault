@@ -1,6 +1,28 @@
 # Configuration and checks
 
-pipefault reads one YAML file, `pipefault.yaml` by default. `pipefault init` writes a starter one, and never overwrites a file. See also [scenarios](scenarios.md), [drift checks](detectors.md) and [GitHub Actions](github-actions.md).
+pipefault reads one YAML file, `pipefault.yaml` by default. [`pipefault init`](#let-pipefault-suggest-a-config) writes one for you. See also [scenarios](scenarios.md), [drift checks](detectors.md) and [GitHub Actions](github-actions.md).
+
+## Let pipefault suggest a config
+
+```bash
+pipefault init pipelines.orders:transform data/orders.parquet
+```
+
+This runs your function twice on the data and writes `pipefault.yaml`. Add `--engine spark` if the function takes a Spark dataframe, or `-c other.yaml` for another file. It never overwrites one. The data path starts from the current folder, and the function is imported from the folder of the config.
+
+| It suggests | When |
+|---|---|
+| `duplicate_rows`, `shuffle_rows`, `truncated_batch` | They fit the data |
+| `null_spike` on the key | The input has a column with that name |
+| `not_null` and `unique` on the key | It finds a key |
+| `matches_baseline` on the key | It finds a key, and both runs gave the same result |
+| `row_count` with `min: 1` | It finds no key |
+
+The key is the fewest columns, at most three, that have no nulls and no repeats in the result. Columns of your input come first. **It is a guess from one dataset:** a column can be unique by accident, above all in a small one. Each guess is marked `GUESS` in the file. A result with one row has no key, so those checks do not notice a wrong total.
+
+The file holds names of columns and no values. If the function fails or returns no rows, nothing is written and the exit code is 3. It is 2 for a mistake in the command or a file that exists, and 4 for an error in pipefault or its environment.
+
+`pipefault init` alone writes an example to edit, and runs nothing.
 
 ## A full example
 

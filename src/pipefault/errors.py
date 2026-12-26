@@ -24,3 +24,7 @@ class BadReturnError(PipefaultError):
 
 class EngineError(PipefaultError):
     """The engine itself failed, so nothing was learned about the pipeline. Never holds data."""
+
+
+class PipelineError(PipefaultError):
+    """The user's transformation fails on clean input. Never holds the text of its exception."""

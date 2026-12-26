@@ -129,11 +129,20 @@ def load_config(path: Path) -> LoadedConfig:
     # Without a config there is no project folder, so the working directory stands in for it.
     shown = shown_path(path, Path.cwd())
     try:
-        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise ConfigError(f"{shown} does not exist") from None  # these messages say everything
     except OSError as error:  # its full text repeats the path
         raise ConfigError(f"cannot read {shown}: {error.strerror}") from None
+    except ValueError as error:
+        raise ConfigError(f"cannot read {shown}: {error}", multiline=True) from None
+    return LoadedConfig(parse_config(text, shown), path.resolve().parent)
+
+
+def parse_config(text: str, shown: str) -> Config:
+    """Read a config's text. ``shown`` is what errors call the file."""
+    try:
+        data = yaml.load(text, Loader=_StrictLoader)  # noqa: S506
     except (ValueError, RecursionError, yaml.YAMLError) as error:
         if isinstance(error, yaml.MarkedYAMLError):
             for mark in (error.context_mark, error.problem_mark):
@@ -147,7 +156,7 @@ def load_config(path: Path) -> LoadedConfig:
     except ValidationError as error:
         raise _as_config_error(error) from None  # it already says everything
     check_references(config)
-    return LoadedConfig(config, path.resolve().parent)
+    return config
 
 
 def check_references(config: Config) -> None:

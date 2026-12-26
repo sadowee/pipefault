@@ -12,12 +12,12 @@ from tests.conftest import CHECKS, ORDERS, MakeProject, Project
 from pipefault import runner
 from pipefault.assertions.base import CheckOutcome, WrongRows
 from pipefault.assertions.baseline import MatchesBaseline
-from pipefault.config import load_config
+from pipefault.config import PipelineConfig, load_config
 from pipefault.engines.polars import PolarsEngine
-from pipefault.errors import ConfigError
+from pipefault.errors import ConfigError, PipelineError
 from pipefault.loading import import_path
 from pipefault.models import ScenarioResult, Status, SuiteReport, SuiteStatus
-from pipefault.runner import Collected, run_suite
+from pipefault.runner import Collected, run_clean_twice, run_suite
 
 UNIQUE_ORDERS = """
   - type: unique
@@ -784,3 +784,42 @@ def test_a_crash_while_finding_rows_changes_no_result(
     report, rows = collect(make_project(assertions=UNIQUE_ORDERS))
 
     assert (report.status, rows) == (SuiteStatus.FAILED, {})
+
+
+def pipeline_of(project: Project) -> PipelineConfig:
+    return load_config(project.config).config.pipeline
+
+
+def test_the_clean_input_can_be_run_twice_without_a_suite(make_project: MakeProject) -> None:
+    # The first run must not be able to change what the second one gets.
+    project = make_project("return df.insert_column(0, pl.lit(len(calls)).alias('run'))")
+
+    source, first, second = run_clean_twice(pipeline_of(project), project.root)
+
+    assert_frame_equal(source, ORDERS)
+    assert_frame_equal(first.drop("run"), ORDERS)
+    assert (first["run"][0], second["run"][0]) == (1, 2)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("raise ValueError('SECRET-7')", "fails on clean input: ValueError at "),
+        ("raise SystemExit('SECRET-7')", "fails on clean input: SystemExit at "),
+        (
+            "if len(calls) == 2:\n    raise ValueError('SECRET-7')\nreturn df",
+            "fails when run again on the same input: ValueError at ",
+        ),
+        ("return df.lazy()", "returned LazyFrame, not polars.DataFrame. Call .collect() on it"),
+    ],
+)
+def test_a_failure_on_clean_input_says_where_and_quotes_nothing(
+    make_project: MakeProject, body: str, expected: str
+) -> None:
+    project = make_project(body)
+
+    with pytest.raises(PipelineError) as caught:
+        run_clean_twice(pipeline_of(project), project.root)
+
+    assert expected in str(caught.value)
+    assert "SECRET" not in str(caught.value)

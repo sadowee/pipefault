@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
+from contextlib import suppress
 from io import TextIOWrapper
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
 from pipefault import __version__
-from pipefault.config import load_config
+from pipefault.config import PipelineConfig, load_config, parse_config
 from pipefault.demo import write_demo
-from pipefault.errors import ConfigError
+from pipefault.errors import ConfigError, PipelineError
 from pipefault.models import EXIT_CODES, EXIT_CONFIG_ERROR, SuiteReport, SuiteStatus
 from pipefault.reporting import (
     render_failure_markdown,
@@ -25,8 +28,8 @@ from pipefault.reporting import (
 )
 from pipefault.reporting.console import MARKS, badge, failure_view, one_line, plain, report_view
 from pipefault.results_view import read_keys, show_results
-from pipefault.runner import Collected, run_suite
-from pipefault.starter import STARTER_CONFIG
+from pipefault.runner import Collected, run_clean_twice, run_suite
+from pipefault.starter import STARTER_CONFIG, Suggestion, suggest
 
 app = typer.Typer(
     name="pipefault",
@@ -107,28 +110,113 @@ def run(
 
 @app.command()
 def init(
+    function: Annotated[
+        str | None,
+        typer.Argument(help="Your function, as module:function.", show_default=False),
+    ] = None,
+    data: Annotated[
+        Path | None,
+        typer.Argument(help="A Parquet or CSV file of test data for it.", show_default=False),
+    ] = None,
     config: Annotated[
         Path, typer.Option("--config", "-c", help="The file to create.", show_default=True)
     ] = Path("pipefault.yaml"),
+    engine: Annotated[
+        Literal["polars", "spark"] | None,
+        typer.Option(help="The kind of dataframe your function takes, polars by default."),
+    ] = None,
 ) -> None:
-    """Create a starter config. Never overwrites a file."""
+    """Create a config. Never overwrites a file.
+
+    With a function and data, this runs the function twice and suggests faults and checks that
+    fit its result, so use it only with code you trust. Without them, it writes an example to edit.
+
+    Exit codes: 0 created, 2 a mistake in the command or an existing file, 3 the function fails
+    on this data, 4 an error in pipefault or its environment.
+    """
+    command = f"pipefault run{'' if config == Path('pipefault.yaml') else f' -c {_quoted(config)}'}"
+    if function is None and data is None and engine is None:
+        _create(config, STARTER_CONFIG)
+        typer.echo(
+            "\n It expects a function pipelines.orders:transform and test data in "
+            "data/orders.parquet.\n Edit the lines marked CHANGE to use your own, then run:\n"
+            f"\n   {command}"
+        )
+        return
+    if function is None or data is None:
+        _show_error("give both a function and a data file, or neither for an example")
+        raise typer.Exit(EXIT_CONFIG_ERROR)
+
+    # Before the function runs, which can take a while.
+    _refuse_existing(config)
+    if not config.parent.is_dir():
+        _show_error(f"Could not write {config}: its folder does not exist")
+        raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR])
+    suggestion = _suggest(function, data, engine or "polars", config)
+    _create(config, suggestion.text)
+    typer.echo()
+    if suggestion.keys:
+        keys = " and ".join(one_line(key) for key in suggestion.keys)
+        typer.echo(f" One row of your result seems to be identified by {keys}.")
+    for note in suggestion.notes:
+        typer.echo(f" {note}")
+    typer.echo(f" Read the lines marked GUESS, then run:\n\n   {command}")
+
+
+def _suggest(function: str, data: Path, engine: str, config: Path) -> Suggestion:
+    """Run the function on the data, or exit with 2, 3 or 4."""
+    base_dir = config.resolve().parent
+    data = data.parent.resolve() / data.name  # a link to the data keeps its own name
     try:
-        if config.is_symlink():  # Windows would follow a link to nowhere and create its target
-            raise FileExistsError
-        with config.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(STARTER_CONFIG)
-    except FileExistsError as error:
-        _show_error(f"{config} already exists, so nothing was changed")
+        # Windows has no relative path from one drive to another.
+        with suppress(ValueError):
+            data = Path(os.path.relpath(data, base_dir))
+        try:
+            pipeline = PipelineConfig.model_validate(
+                {"callable": function, "engine": engine, "input": data}
+            )
+        except ValidationError:
+            raise ConfigError(
+                f"'{function}' is not a function; write it as module:function, for example "
+                "pipelines.orders:transform for transform in pipelines/orders.py"
+            ) from None
+        source, first, second = run_clean_twice(pipeline, base_dir)
+        if first.is_empty():
+            raise PipelineError(
+                "the transformation returns no rows for this data, so there is nothing to check"
+            )
+        suggestion = suggest(pipeline, source, first, second)
+        parse_config(suggestion.text, str(config))
+        return suggestion
+    except KeyboardInterrupt:
+        raise
+    except PipelineError as error:
+        _show_error(str(error))
+        raise typer.Exit(EXIT_CODES[SuiteStatus.BASELINE_INVALID]) from error
+    except ConfigError as error:
+        _show_error(error.message)
         raise typer.Exit(EXIT_CONFIG_ERROR) from error
+    except BaseException as error:  # Polars panics are not Exceptions
+        _show(failure_view(error, include_error_messages=False), err=True)
+        raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
+
+
+def _refuse_existing(config: Path) -> None:
+    # A link to nowhere does not exist, but Windows would follow it and create its target.
+    if config.exists() or config.is_symlink():
+        _show_error(f"{config} already exists, so nothing was changed")
+        raise typer.Exit(EXIT_CONFIG_ERROR)
+
+
+def _create(config: Path, text: str) -> None:
+    _refuse_existing(config)
+    try:
+        with config.open("x", encoding="utf-8", newline="\n") as file:  # x never overwrites
+            file.write(text)
     except OSError as error:
         _show_error(f"Could not write {config}: {error}")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
     _show(badge(SuiteStatus.PASSED, one_line(str(config)), "CREATED"))
-    typer.echo(
-        "\n It expects a function pipelines.orders:transform and test data in data/orders.parquet."
-        "\n Edit the lines marked CHANGE to use your own, then run:\n"
-        f"\n   pipefault run{'' if config == Path('pipefault.yaml') else f' -c {config}'}"
-    )
 
 
 @app.command()
