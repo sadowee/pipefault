@@ -1,6 +1,6 @@
 # Results view design
 
-Status: waiting for the maintainer's approval.
+Status: approved by the maintainer on 2026-12-26.
 
 ## Why
 
