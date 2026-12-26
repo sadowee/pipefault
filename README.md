@@ -358,7 +358,7 @@ Paths and imports start from the config file's folder. Each run writes `report.j
 
 ## Project status
 
-Early development: the configuration format may still change. pipefault works with Polars, pandas and Spark dataframes. It is tested on pandas 2.2 and 3, and on Spark 3.5, 4.0, 4.1, 4.2 and 4.3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
+Early development: the configuration format may still change. pipefault works with Polars, pandas and Spark dataframes. It is tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3, and on pandas 2.2 and 3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
 
 ## Contributing
 
