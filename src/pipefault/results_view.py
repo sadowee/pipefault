@@ -54,7 +54,7 @@ Lines = list[list[Segment]]
 
 def show_results(
     report: SuiteReport,
-    wrong_rows: Mapping[tuple[str | None, int], WrongRows],
+    wrong_rows: Mapping[tuple[str | None, int | None], WrongRows],
     console: Console,
     actions: Iterator[str],
     *,
@@ -77,7 +77,7 @@ class _View:
     def __init__(
         self,
         report: SuiteReport,
-        wrong_rows: Mapping[tuple[str | None, int], WrongRows],
+        wrong_rows: Mapping[tuple[str | None, int | None], WrongRows],
         marks: bool,
     ) -> None:
         self.tables = {place: _Table(rows) for place, rows in wrong_rows.items()}

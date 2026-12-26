@@ -109,6 +109,22 @@ def test_opening_a_row_shows_the_wrong_rows() -> None:
     assert "✓ passed   unique(customer_id): 3 duplicate keys" in text
 
 
+def test_changed_rows_of_a_pass_come_between_the_note_and_the_checks() -> None:
+    changed = scenario(reason="1 check: 1 passed; the output differs")
+    text = last(report(scenarios=[changed]), "down", "open", rows={(changed.id, None): ROWS})
+
+    parts = [
+        "the output differs",
+        "with fault",
+        "562.75",
+        "and 16 more rows",
+        "unique(customer_id)",
+    ]
+    places = [text.find(part) for part in parts]
+    assert -1 not in places
+    assert places == sorted(places)
+
+
 def test_only_one_row_is_open_and_the_same_key_closes_it() -> None:
     opened = last(failed_report(), "open", "down", "down", "open", rows={PLACE: ROWS})
     assert "KeyError at orders.py:12" in opened

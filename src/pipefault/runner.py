@@ -54,8 +54,10 @@ _BASELINE_PROBLEMS = {
 _SEVERITY = (Status.ERROR, Status.FAILED, Status.WARNING, Status.PASSED, Status.SKIPPED)
 
 
-Collected = dict[tuple[str | None, int], WrongRows]
-"""Wrong rows by scenario id, None for the clean input, and the position of the check."""
+Collected = dict[tuple[str | None, int | None], WrongRows]
+"""Wrong rows by scenario id, None for the clean input, and the position of the check.
+
+The position is None for a changed output that no check compared."""
 
 _WRONG_ROWS_LIMIT = 10
 
@@ -289,7 +291,8 @@ def _run_baseline(
         for assertion in assertions
     ]
     if wrong_rows is not None:
-        _collect(wrong_rows, None, zip(assertions, checks, strict=True), second, output)
+        places = zip(range(len(checks)), assertions, checks, strict=True)
+        _collect(wrong_rows, None, places, second, output)
     status = _worst(check.status for check in checks)
     usable = status not in (Status.FAILED, Status.ERROR)
     result = BaselineResult(
@@ -373,11 +376,15 @@ def _run_scenario(
     assertions = [a for a in config.assertions if a.applies_to(scenario)]
     checks = [_check(assertion, output, clean_output) for assertion in assertions]
     if wrong_rows is not None:
-        pairs = zip(assertions, checks, strict=True)
-        _collect(wrong_rows, scenario.id, pairs, output, clean_output)
+        places = zip(range(len(checks)), assertions, checks, strict=True)
+        _collect(wrong_rows, scenario.id, places, output, clean_output)
     status, reason = _worst(check.status for check in checks), _count_checks(checks)
     if status not in (Status.FAILED, Status.ERROR):
-        reason += _unchecked_change(config.assertions, checks, output, clean_output)
+        compared = _unchecked_change(config.assertions, checks, output, clean_output)
+        if compared:
+            reason += _changed_reason(compared[1])
+            if wrong_rows is not None:
+                _collect(wrong_rows, scenario.id, [(None, *compared)], output, clean_output)
     return ScenarioResult(**facts, status=status, reason=reason, assertions=checks)
 
 
@@ -386,8 +393,8 @@ def _unchecked_change(
     checks: Iterable[AssertionResult],
     output: pl.DataFrame,
     clean_output: pl.DataFrame,
-) -> str:
-    """Say how the output differs from the clean one, if no check compared them.
+) -> tuple[Assertion, AssertionResult] | None:
+    """Compare the output with the clean one, if no check did.
 
     Needs a ``matches_baseline`` in the suite: it knows the keys, and its second clean run
     has shown that a difference comes from the fault. The strictest one is used, because a loose
@@ -399,8 +406,11 @@ def _unchecked_change(
         default=None,
     )
     if compare is None or any(check.type == compare.type for check in checks):
-        return ""
-    result = _check(compare, output, clean_output)
+        return None
+    return compare, _check(compare, output, clean_output)
+
+
+def _changed_reason(result: AssertionResult) -> str:
     if result.status is Status.ERROR:
         return "; the output could not be compared with the clean run"
     if result.status in (Status.FAILED, Status.WARNING):
@@ -449,11 +459,11 @@ def _check(
 def _collect(
     wrong_rows: Collected,
     scenario_id: str | None,
-    checks: Iterable[tuple[Assertion, AssertionResult]],
+    checks: Iterable[tuple[int | None, Assertion, AssertionResult]],
     output: pl.DataFrame,
     clean_output: pl.DataFrame,
 ) -> None:
-    for position, (assertion, check) in enumerate(checks):
+    for position, assertion, check in checks:
         if check.status not in (Status.FAILED, Status.WARNING):
             continue
         try:

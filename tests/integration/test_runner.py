@@ -773,6 +773,57 @@ def test_two_clean_runs_are_named_as_such(make_project: MakeProject) -> None:
     assert rows[None, 0].rows == [[(0, "amount", 1.0, 2.0)]]
 
 
+@pytest.mark.parametrize("blocking", ["true", "false"], ids=["passed", "warning"])
+def test_changed_rows_are_collected_without_a_failure(
+    make_project: MakeProject, blocking: str
+) -> None:
+    lowest = 0 if blocking == "false" else -1
+    checks = f"""
+  - {{type: numeric_range, column: amount, min: {lowest}, blocking: {blocking}}}
+{COMPARE}"""
+    project = make_project(FILL, scenarios=LOST_AMOUNTS, assertions=checks)
+
+    report, rows = collect(project)
+
+    assert report.scenarios[1].status == (Status.PASSED if lowest else Status.WARNING)
+    found = rows["null_spike", None]
+    assert found.columns == ["order_id", "column", "clean", "with fault"]
+    assert (len(found.rows), found.total) == (10, 20)
+    assert {(line[1], line[3]) for row in found.rows for line in row} == {("amount", -1.0)}
+    assert set(rows) == {("null_spike", None)} | ({("null_spike", 0)} if not lowest else set())
+    assert report.scenarios == run(project).scenarios
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [
+        "return df.select('order_id', 'customer_id')",
+        "return df.drop('amount') if df['amount'].null_count() else df",
+    ],
+    ids=["same output", "other columns"],
+)
+def test_without_changed_rows_none_are_collected(make_project: MakeProject, transform: str) -> None:
+    project = make_project(transform, scenarios=LOST_AMOUNTS, assertions=CHECKS + COMPARE)
+
+    report, rows = collect(project)
+
+    assert (report.status, rows) == (SuiteStatus.PASSED, {})
+
+
+def test_a_crash_while_finding_changed_rows_changes_no_result(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def crash(*_: object) -> WrongRows:
+        raise pl.exceptions.PanicException
+
+    monkeypatch.setattr(MatchesBaseline, "wrong_rows", crash)
+
+    report, rows = collect(make_project(FILL, scenarios=LOST_AMOUNTS, assertions=CHECKS + COMPARE))
+
+    assert report.scenarios[1].reason == "1 check: 1 passed" + CHANGED
+    assert rows == {}
+
+
 @pytest.mark.parametrize("error", [ValueError, KeyError, pl.exceptions.PanicException])
 def test_a_crash_while_finding_rows_changes_no_result(
     make_project: MakeProject, monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
