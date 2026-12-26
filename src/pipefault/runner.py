@@ -26,10 +26,10 @@ import polars as pl
 from pipefault import __version__
 from pipefault.assertions.base import Assertion, CheckOutcome, WrongRows
 from pipefault.assertions.baseline import MatchesBaseline
-from pipefault.config import Config, LoadedConfig
+from pipefault.config import Config, LoadedConfig, PipelineConfig
 from pipefault.drift import DriftChecks
 from pipefault.engines import Engine, get_engine
-from pipefault.errors import BadReturnError, ConfigError, EngineError
+from pipefault.errors import BadReturnError, ConfigError, EngineError, PipelineError
 from pipefault.loading import file_sha256, import_path, load_callable, load_frame, shown_path
 from pipefault.models import (
     AssertionResult,
@@ -136,6 +136,39 @@ def run_suite(
         not_run=[] if clean_output is not None else [s.id for s in config.scenarios],
         error=error,
     )
+
+
+def run_clean_twice(
+    config: PipelineConfig, base_dir: Path
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """The input, and what the transformation makes of it in each of two runs.
+
+    Raises ``ConfigError`` before anything runs, ``PipelineError`` if the transformation fails
+    and ``EngineError`` if the engine does.
+    """
+    frame = load_frame(base_dir / config.input, base_dir)
+    if frame.is_empty():
+        raise ConfigError(f"{shown_path(base_dir / config.input, base_dir)} has no rows")
+    with import_path(base_dir), closing(get_engine(config.engine)) as engine:
+        transform = load_callable(config.callable, base_dir)
+        engine.check_input(frame)
+        pipeline = _Pipeline(transform, engine, base_dir, include_error_messages=False)
+        first = _clean_output(pipeline, frame, "on clean input")
+        second = _clean_output(pipeline, frame, "when run again on the same input")
+    return frame, first, second
+
+
+def _clean_output(pipeline: _Pipeline, frame: pl.DataFrame, when: str) -> pl.DataFrame:
+    output = pipeline.run(frame)
+    if isinstance(output, BadReturnError):
+        raise PipelineError(str(output)) from output  # our own text, about types and names
+    if isinstance(output, BaseException):
+        failure = pipeline.describe(output)
+        where = f" at {failure.location}" if failure.location else ""
+        raise PipelineError(
+            f"the transformation fails {when}: {failure.exception_type}{where}"
+        ) from output
+    return output
 
 
 @dataclass(frozen=True)

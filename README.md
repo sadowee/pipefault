@@ -109,7 +109,13 @@ pl.DataFrame(
 ).write_parquet("data/orders.parquet")
 ```
 
-**3. Describe the faults and the contract** in `pipefault.yaml`. `pipefault init` creates a starter file and never overwrites one.
+**3. Describe the faults and the contract** in `pipefault.yaml`. pipefault can suggest one:
+
+```bash
+pipefault init pipelines.orders:transform data/orders.parquet
+```
+
+This runs your function twice, looks for the columns that identify a row of its result, and picks faults and checks that fit. Its guesses are marked `GUESS`, so read them. It never overwrites a file. You can also write the config yourself:
 
 ```yaml
 version: 1
@@ -135,7 +141,7 @@ assertions:
     keys: [customer_id]
 ```
 
-**4. Run it** with `pipefault run`:
+**4. Run it** with `pipefault run`. The config above gives:
 
 ```text
  FAILED  1 of 2 scenarios failed
