@@ -24,6 +24,7 @@ keywords = [
     "data-quality",
     "databricks",
     "fault-injection",
+    "pandas",
     "polars",
     "pyspark",
     "testing",
@@ -40,6 +41,8 @@ classifiers = [
 [project.optional-dependencies]
 # Windows and small Linux images have no time zone data, which timestamps with a zone need.
 spark = ["pyspark>=3.5", "tzdata"]
+# Polars converts through PyArrow, and 16.1 is the first that takes NumPy 2.
+pandas = ["pandas>=2.2", "pyarrow>=16.1"]
 
 [project.urls]
 Repository = "https://github.com/sadowee/pipefault"
@@ -101,8 +104,8 @@ explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-# An optional extra, so mypy must see the same with and without it.
-module = ["pyspark", "pyspark.*", "py4j", "py4j.*"]
+# Optional extras, so mypy must see the same with and without them.
+module = ["pyspark", "pyspark.*", "py4j", "py4j.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*"]
 follow_imports = "skip"
 ignore_missing_imports = true
 

@@ -61,6 +61,8 @@ _ALWAYS_KEPT = {
     "pipefault",
     "numpy",
     "polars",
+    "pandas",
+    "pyarrow",
     "pydantic",
     "pydantic_core",
     "pyspark",

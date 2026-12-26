@@ -75,9 +75,12 @@ class _Section(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+EngineName = Literal["polars", "pandas", "spark"]
+
+
 class PipelineConfig(_Section):
     callable: str = Field(pattern=r"^\w+(\.\w+)*:\w+$")
-    engine: Literal["polars", "spark"] = "polars"
+    engine: EngineName = "polars"
     input: Path
 
 

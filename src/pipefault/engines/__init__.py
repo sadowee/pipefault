@@ -13,4 +13,8 @@ def get_engine(name: str) -> Engine:
         from pipefault.engines.spark import SparkEngine
 
         return SparkEngine()
+    if name == "pandas":
+        from pipefault.engines.pandas import PandasEngine
+
+        return PandasEngine()
     return PolarsEngine()

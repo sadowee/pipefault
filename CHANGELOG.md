@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- `engine: pandas` tests functions that take and return a pandas dataframe. Install it with `pipefault[pandas]`. An index with a name, as after `groupby`, counts as columns of the result. Tested on pandas 2.2 and 3.
+- A result that pipefault cannot use, such as a `LazyFrame`, now comes with its reason in every report. It holds no data, and used to need `--include-error-messages`.
+
 ## 0.5.0 (2026-12-26)
 
 - `pipefault init` can suggest a config. Give it your function and a data file, as in `pipefault init pipelines.orders:transform data/orders.parquet`. It runs the function twice, finds the columns that identify a row of the result, and picks faults and checks that fit. Without them, it writes the same example as before.

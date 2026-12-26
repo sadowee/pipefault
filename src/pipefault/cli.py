@@ -8,7 +8,7 @@ import sys
 from contextlib import suppress
 from io import TextIOWrapper
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 import typer
 from pydantic import ValidationError
@@ -16,7 +16,7 @@ from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
 from pipefault import __version__
-from pipefault.config import PipelineConfig, load_config, parse_config
+from pipefault.config import EngineName, PipelineConfig, load_config, parse_config
 from pipefault.demo import write_demo
 from pipefault.errors import ConfigError, PipelineError
 from pipefault.models import EXIT_CODES, EXIT_CONFIG_ERROR, SuiteReport, SuiteStatus
@@ -122,7 +122,7 @@ def init(
         Path, typer.Option("--config", "-c", help="The file to create.", show_default=True)
     ] = Path("pipefault.yaml"),
     engine: Annotated[
-        Literal["polars", "spark"] | None,
+        EngineName | None,
         typer.Option(help="The kind of dataframe your function takes, polars by default."),
     ] = None,
 ) -> None:
@@ -164,7 +164,7 @@ def init(
     typer.echo(f" {todo}, then run:\n\n   {command}")
 
 
-def _suggest(function: str, data: Path, engine: str, config: Path) -> Suggestion:
+def _suggest(function: str, data: Path, engine: EngineName, config: Path) -> Suggestion:
     """Run the function on the data, or exit with 2, 3 or 4."""
     base_dir = config.resolve().parent
     data = data.parent.resolve() / data.name  # a link to the data keeps its own name

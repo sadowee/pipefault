@@ -34,7 +34,7 @@ jobs:
           # The oldest of everything: keep these equal to the lower bounds in pyproject.toml.
           - os: ubuntu-latest
             python-version: "3.11"
-            pins: numpy==2.0.* polars==1.30.* pydantic==2.10.* pyyaml==6.0.2 scipy==1.13.* rich==13.8.* typer==0.26.*
+            pins: numpy==2.0.* polars==1.30.* pydantic==2.10.* pyyaml==6.0.2 scipy==1.13.* rich==13.8.* typer==0.26.* pandas==2.2.* pyarrow==16.1.*
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade "pip>=25.1"
-      - run: python -m pip install --editable . --group dev $PINS
+      - run: python -m pip install --editable ".[pandas]" --group dev $PINS
         shell: bash
         env:
           PINS: ${{ matrix.pins }}
@@ -51,6 +51,8 @@ jobs:
       - run: ruff format --check .
       - run: mypy
       - run: pytest
+        env:
+          PIPEFAULT_REQUIRE_PANDAS: "1"  # without it, their tests skip where pandas is missing
 
   spark:
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}

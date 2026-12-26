@@ -211,7 +211,10 @@ class _Pipeline:
         return PipelineFailure(
             exception_type=type(error).__name__,
             location=self._location(error),
-            message=str(error) if self.include_error_messages else None,
+            # Our own text names columns and types, and says what to return instead.
+            message=str(error)
+            if self.include_error_messages or isinstance(error, BadReturnError)
+            else None,
         )
 
     def _location(self, error: BaseException) -> str | None:
