@@ -116,6 +116,7 @@ def test_what_was_left_out_is_said(pipeline: Callable[..., str]) -> None:
     assert result.exit_code == 0
     assert "Left out most checks" in result.stdout
     assert "identified by" not in result.stdout
+    assert "GUESS" not in result.stdout
     assert invoke("run").exit_code == 0
 
 

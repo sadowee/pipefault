@@ -160,7 +160,8 @@ def init(
         typer.echo(f" One row of your result seems to be identified by {keys}.")
     for note in suggestion.notes:
         typer.echo(f" {note}")
-    typer.echo(f" Read the lines marked GUESS, then run:\n\n   {command}")
+    todo = "Read the lines marked GUESS" if suggestion.keys else "Read the file"
+    typer.echo(f" {todo}, then run:\n\n   {command}")
 
 
 def _suggest(function: str, data: Path, engine: str, config: Path) -> Suggestion:

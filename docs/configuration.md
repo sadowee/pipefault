@@ -18,7 +18,7 @@ This runs your function twice on the data and writes `pipefault.yaml`. Add `--en
 | `matches_baseline` on the key | It finds a key, and both runs gave the same result |
 | `row_count` with `min: 1` | It finds no key |
 
-The key is the fewest columns, at most three, that have no nulls and no repeats in the result. Columns of your input come first. **It is a guess from one dataset:** a column can be unique by accident, above all in a small one. Each guess is marked `GUESS` in the file. A result with one row has no key, so those checks do not notice a wrong total.
+The key is the fewest columns, at most three, that have no nulls and no repeats in the result. Columns that hold values of your input come first, so a total is not mistaken for one. **It is a guess from one dataset:** a column can be unique by accident, above all in a small one, and a row number that your function adds also looks like a key. Each guess is marked `GUESS` in the file. A result with one row has no key, so those checks do not notice a wrong total.
 
 The file holds names of columns and no values. If the function fails or returns no rows, nothing is written and the exit code is 3. It is 2 for a mistake in the command or a file that exists, and 4 for an error in pipefault or its environment.
 

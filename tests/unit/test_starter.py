@@ -53,6 +53,27 @@ def test_a_day_made_by_the_function_comes_before_a_later_new_number() -> None:
     assert find_keys(output, ORDERS) == ("day",)
 
 
+def test_a_total_that_keeps_its_name_is_no_key_of_the_input() -> None:
+    source = pl.DataFrame(
+        {
+            "store": ["a", "a", "b", "b"] * 2,
+            "day": [1, 2, 1, 2] * 2,
+            "quantity": [10, 20, 30, 40, 1, 2, 3, 4],
+        }
+    )
+    output = source.group_by("store", "day", maintain_order=True).agg(pl.col("quantity").sum())
+
+    assert output["quantity"].is_unique().all()
+    assert find_keys(output, source) == ("store", "day")
+
+
+@pytest.mark.parametrize("name", ["*", "^a$"])
+def test_a_name_that_polars_reads_as_a_pattern_is_no_key(name: str) -> None:
+    source = pl.DataFrame({name: range(4), "id": range(4)})
+
+    assert find_keys(source, source) == ("id",)
+
+
 def test_several_columns_can_identify_a_row() -> None:
     pairs = pl.DataFrame({"a": [1, 1, 2, 2], "b": [1, 2, 1, 2], "n": [1.5, 2.5, 3.5, 4.5]})
     threes = pl.DataFrame([(a, b, c) for a in "xy" for b in "xy" for c in "xy"], orient="row")
@@ -135,6 +156,19 @@ def test_results_that_change_by_themselves_are_not_compared() -> None:
     assert "matches_baseline" in notes[0]
 
 
+def test_a_result_that_cannot_be_compared_still_gives_a_config() -> None:
+    output = PER_CUSTOMER.with_columns(pl.Series("x", [object()] * 10, dtype=pl.Object))
+    config, _, notes = suggested(ORDERS, output)
+
+    assert types(config.assertions) == ["not_null", "unique"]
+    assert "cannot be compared" in notes[0]
+
+
+def test_only_a_config_with_guesses_mentions_them() -> None:
+    assert "GUESS" in suggested(ORDERS, PER_CUSTOMER)[1]
+    assert "GUESS" not in suggested(ORDERS, pl.DataFrame({"orders": [100]}))[1]
+
+
 def test_the_engine_is_written_when_it_is_not_the_usual_one() -> None:
     spark = PIPELINE.model_copy(update={"engine": "spark"})
 
@@ -144,7 +178,7 @@ def test_the_engine_is_written_when_it_is_not_the_usual_one() -> None:
     assert "engine" not in suggested(ORDERS, PER_CUSTOMER)[1]
 
 
-@given(st.text(min_size=1))
+@given(st.text(min_size=1).filter(lambda name: name != "*" and name[0] != "^"))
 def test_any_column_name_survives(name: str) -> None:
     source = pl.DataFrame({name: ["SECRET-1", "SECRET-2"]})
     config, text, _ = suggested(source, source)

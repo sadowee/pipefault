@@ -69,6 +69,8 @@ assertions:
 """
 
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_./-]*")
+_PATTERN = re.compile(r"\*|\^.*\$", re.DOTALL)
+"""Names that Polars reads as a selection of columns."""
 _MOST_KEYS = 3
 _MOST_COMBINED = 8
 """How many columns to combine, so that a wide result does not take minutes."""
@@ -135,14 +137,10 @@ def suggest(
     columns: {names}
 """
         ]
-        compare = MatchesBaseline(type="matches_baseline", keys=keys)
-        if compare.evaluate_baseline(second, first).state == "failed":
-            notes.append(
-                "Left out matches_baseline: two runs on the same input gave different results."
-            )
-            checks.append("""\
-  # Two runs on the same input gave different results, so nothing can be compared with a clean
-  # run. If you make your function repeatable, add matches_baseline.
+        if problem := _why_not_compared(keys, first, second):
+            notes.append(f"Left out matches_baseline: {problem}.")
+            checks.append(f"""\
+  # No matches_baseline, which compares the result with a clean run: {problem}.
 """)
         else:
             checks.append(f"""\
@@ -152,10 +150,11 @@ def suggest(
 """)
 
     faults_text, checks_text = "\n".join(scenarios), "\n".join(checks)
+    todo = "Read the lines marked GUESS" if keys else "Read it"
     engine = "" if pipeline.engine == "polars" else f"  engine: {pipeline.engine}\n"
     text = f"""\
-# Suggested by pipefault init from one run of your function.
-# Read the lines marked GUESS, then run: pipefault run
+# Suggested by pipefault init from the result of your function.
+# {todo}, then run: pipefault run
 
 version: 1
 
@@ -173,29 +172,52 @@ assertions:
     return Suggestion(text, keys, notes)
 
 
+def _why_not_compared(
+    keys: tuple[str, ...], first: pl.DataFrame, second: pl.DataFrame
+) -> str | None:
+    compare = MatchesBaseline(type="matches_baseline", keys=keys)
+    try:
+        outcome = compare.evaluate_baseline(second, first)
+    except KeyboardInterrupt:
+        raise
+    except BaseException:  # Polars panics are not Exceptions
+        return "a column of the result cannot be compared"
+    return "two runs gave different results" if outcome.state == "failed" else None
+
+
 def find_keys(output: pl.DataFrame, source: pl.DataFrame) -> tuple[str, ...]:
     """The fewest columns that identify one row of ``output``. A guess from one dataset."""
     if output.height < 2:  # anything identifies a single row
         return ()
 
-    def rank(column: str) -> int:
-        """The input's own columns first, as a new number can be unique by accident."""
-        dtype = output[column].dtype
-        if source.schema.get(column) != dtype:
-            return 2
-        return 1 if dtype.is_temporal() else 0
-
     usable = [
         column.name
         for column in output
-        if column.name and _can_identify(column.dtype) and column.null_count() == 0
+        if column.name
+        and not _PATTERN.fullmatch(column.name)
+        and _can_identify(column.dtype)
+        and column.null_count() == 0
     ]
-    usable.sort(key=rank)
+    # A total or a count can be unique by accident, so first look for a key only among columns
+    # that hold values of the input. Its times come last, for the same reason.
+    own = [name for name in usable if _is_from(output, source, name)]
+    own.sort(key=lambda name: output[name].dtype.is_temporal())
+    everything = own + [name for name in usable if name not in own]
+    return _fewest(output, own) or _fewest(output, everything)
+
+
+def _fewest(output: pl.DataFrame, names: list[str]) -> tuple[str, ...]:
     for count in range(1, _MOST_KEYS + 1):
-        for keys in combinations(usable if count == 1 else usable[:_MOST_COMBINED], count):
+        for keys in combinations(names if count == 1 else names[:_MOST_COMBINED], count):
             if not output.select(keys).is_duplicated().any():
                 return keys
     return ()
+
+
+def _is_from(output: pl.DataFrame, source: pl.DataFrame, name: str) -> bool:
+    if source.schema.get(name) != output[name].dtype:
+        return False
+    return output.select(name).join(source.select(name), on=name, how="anti").is_empty()
 
 
 def _can_identify(dtype: pl.DataType) -> bool:
