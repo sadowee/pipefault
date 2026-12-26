@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
-## Unreleased
+## 0.4.0 (2026-12-26)
 
 - `pipefault run -i` opens the results in the terminal. Move with the arrow keys and press Enter to open one: a failed check shows up to 10 of the wrong rows, next to the right values for `matches_baseline`. Those rows stay on the screen, and no report holds them.
 
