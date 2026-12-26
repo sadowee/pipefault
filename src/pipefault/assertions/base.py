@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -36,6 +37,29 @@ class CheckOutcome:
     def skipped(cls, message: str) -> CheckOutcome:
         """There was nothing to check, which is not the same as passing."""
         return cls("skipped", message)
+
+
+@dataclass(frozen=True)
+class WrongRows:
+    """Some of the rows that break a check. They hold data values, so no report may include them."""
+
+    columns: list[str]
+    lines: list[tuple[Any, ...]]
+    """What to show. One row can take several lines."""
+    shown: int
+    total: int
+    essential: int
+    """How many of the columns, from the left, matter most where there is no room for all."""
+
+    @classmethod
+    def first(cls, rows: pl.DataFrame, limit: int, essential: int) -> WrongRows | None:
+        """The first rows in the order of their values, so that every run shows the same ones."""
+        if rows.is_empty():
+            return None
+        with suppress(pl.exceptions.PolarsError):  # some types have no order
+            rows = rows.sort(rows.columns)
+        first = rows.head(limit)
+        return cls(rows.columns, first.rows(), first.height, rows.height, essential)
 
 
 class Assertion(BaseModel):
@@ -72,6 +96,15 @@ class Assertion(BaseModel):
     def evaluate(self, output: pl.DataFrame, baseline: pl.DataFrame) -> CheckOutcome:
         """Check ``output``. ``baseline`` is the output from clean input."""
         raise NotImplementedError
+
+    def wrong_rows(
+        self,
+        output: pl.DataFrame,  # noqa: ARG002
+        baseline: pl.DataFrame,  # noqa: ARG002
+        limit: int,  # noqa: ARG002
+    ) -> WrongRows | None:
+        """Up to ``limit`` rows that break this check, or None if it is not about rows."""
+        return None
 
 
 def missing_columns(frame: pl.DataFrame, columns: Iterable[str]) -> list[str]:

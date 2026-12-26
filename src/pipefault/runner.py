@@ -14,7 +14,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -24,7 +24,7 @@ import numpy as np
 import polars as pl
 
 from pipefault import __version__
-from pipefault.assertions.base import Assertion, CheckOutcome
+from pipefault.assertions.base import Assertion, CheckOutcome, WrongRows
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import Config, LoadedConfig
 from pipefault.drift import DriftChecks
@@ -54,8 +54,23 @@ _BASELINE_PROBLEMS = {
 _SEVERITY = (Status.ERROR, Status.FAILED, Status.WARNING, Status.PASSED, Status.SKIPPED)
 
 
-def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> SuiteReport:
-    """Run the baseline and every scenario. Raises ``ConfigError`` before anything runs."""
+Collected = dict[tuple[str | None, int], WrongRows]
+"""Wrong rows by scenario id, None for the clean input, and the position of the check."""
+
+_WRONG_ROWS_LIMIT = 10
+
+
+def run_suite(
+    loaded: LoadedConfig,
+    *,
+    include_error_messages: bool = False,
+    wrong_rows: Collected | None = None,
+) -> SuiteReport:
+    """Run the baseline and every scenario. Raises ``ConfigError`` before anything runs.
+
+    ``wrong_rows`` is filled with rows that break a check. They hold data values, which a report
+    must not, so they are found only on request and stay out of the result.
+    """
     started, clock = datetime.now(UTC), time.perf_counter()
     config, base_dir = loaded.config, loaded.base_dir
     input_path = base_dir / config.pipeline.input
@@ -77,14 +92,14 @@ def run_suite(loaded: LoadedConfig, *, include_error_messages: bool = False) -> 
         _check_scenarios_fit(config, frame)
         engine.check_input(frame)  # after their module, to find a session that it started
         pipeline = _Pipeline(transform, engine, base_dir, include_error_messages)
-        baseline, clean_output = _run_baseline(pipeline, config.assertions, frame)
+        baseline, clean_output = _run_baseline(pipeline, config.assertions, frame, wrong_rows)
         drift_checks = drift.on_clean_input() if drift else []
 
         def observe(faulted: pl.DataFrame) -> list[DriftObservation]:
             return drift.on_faulted_input(faulted, drift_checks) if drift else []
 
         scenarios = [
-            _run_scenario(pipeline, scenario, config, frame, clean_output, observe)
+            _run_scenario(pipeline, scenario, config, frame, clean_output, observe, wrong_rows)
             for scenario in config.scenarios
             if clean_output is not None
         ]
@@ -189,7 +204,10 @@ def _check_scenarios_fit(config: Config, frame: pl.DataFrame) -> None:
 
 
 def _run_baseline(
-    pipeline: _Pipeline, assertions: Iterable[Assertion], frame: pl.DataFrame
+    pipeline: _Pipeline,
+    assertions: Iterable[Assertion],
+    frame: pl.DataFrame,
+    wrong_rows: Collected | None,
 ) -> tuple[BaselineResult, pl.DataFrame | None]:
     """Run on clean input. The output is None if it cannot serve as a baseline."""
 
@@ -234,6 +252,8 @@ def _run_baseline(
         else _check(assertion, second, output)
         for assertion in assertions
     ]
+    if wrong_rows is not None:
+        _collect(wrong_rows, None, zip(assertions, checks, strict=True), second, output)
     status = _worst(check.status for check in checks)
     usable = status not in (Status.FAILED, Status.ERROR)
     result = BaselineResult(
@@ -253,6 +273,7 @@ def _run_scenario(
     frame: pl.DataFrame,
     clean_output: pl.DataFrame,
     observe_drift: Callable[[pl.DataFrame], list[DriftObservation]],
+    wrong_rows: Collected | None,
 ) -> ScenarioResult:
     facts: dict[str, Any] = {
         "id": scenario.id,
@@ -313,11 +334,11 @@ def _run_scenario(
             status=Status.FAILED,
             reason="accepted faulted input that it was expected to reject",
         )
-    checks = [
-        _check(assertion, output, clean_output)
-        for assertion in config.assertions
-        if assertion.applies_to(scenario)
-    ]
+    assertions = [a for a in config.assertions if a.applies_to(scenario)]
+    checks = [_check(assertion, output, clean_output) for assertion in assertions]
+    if wrong_rows is not None:
+        pairs = zip(assertions, checks, strict=True)
+        _collect(wrong_rows, scenario.id, pairs, output, clean_output)
     status, reason = _worst(check.status for check in checks), _count_checks(checks)
     if status not in (Status.FAILED, Status.ERROR):
         reason += _unchecked_change(config.assertions, checks, output, clean_output)
@@ -387,6 +408,30 @@ def _check(
         message=outcome.message,
         details=outcome.details,
     )
+
+
+def _collect(
+    wrong_rows: Collected,
+    scenario_id: str | None,
+    checks: Iterable[tuple[Assertion, AssertionResult]],
+    output: pl.DataFrame,
+    clean_output: pl.DataFrame,
+) -> None:
+    for position, (assertion, check) in enumerate(checks):
+        if check.status not in (Status.FAILED, Status.WARNING):
+            continue
+        try:
+            found = assertion.wrong_rows(output, clean_output, _WRONG_ROWS_LIMIT)
+        except KeyboardInterrupt:
+            raise
+        except BaseException:  # Polars panics are not Exceptions
+            found = None  # the check has already said what is wrong, and that must stand
+        if found is None:
+            continue
+        if scenario_id is None and isinstance(assertion, MatchesBaseline):
+            # Two runs on the clean input were compared, so no fault was involved.
+            found = replace(found, columns=[*found.columns[:-2], "first run", "second run"])
+        wrong_rows[scenario_id, position] = found
 
 
 def _worst(statuses: Iterable[Status]) -> Status:
