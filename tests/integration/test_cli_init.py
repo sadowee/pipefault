@@ -1,3 +1,4 @@
+import re
 import sys
 import textwrap
 import uuid
@@ -303,7 +304,8 @@ def test_a_wrong_guess_does_not_hide_the_first_error(pipeline: Callable[..., str
 
     assert result.exit_code == 3
     fails = "the transformation fails on clean input"
-    assert f"With pandas: {fails}: TypeError at {file}:6" in result.stderr
+    # Which error it is depends on the version of pandas.
+    assert re.search(rf"With pandas: {fails}: \w+ at {re.escape(str(file))}:6", result.stderr)
     assert f"With polars: {fails}: ColumnNotFoundError at {file}:6" in result.stderr
     assert "--engine" not in result.stderr
 
