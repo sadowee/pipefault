@@ -56,8 +56,8 @@ def test_every_type_has_a_heading_and_no_other_does(page: Path, union: Any) -> N
 
 def test_the_readme_names_every_type() -> None:
     text = README.read_text(encoding="utf-8")
-    start = text.index("<summary><strong>Every fault, check and drift detector</strong>")
-    table = text[start : text.index("</details>", start)]
+    start = text.index("\n## What it can break and check\n")
+    table = text[start : text.index("\n\nDrift detectors", start)]
     assert set(re.findall(r"`(\w+)`", table)) == (
         _types(AnyScenario) | _types(AnyAssertion) | _types(AnyDriftCheck)
     )
@@ -118,11 +118,10 @@ def _benchmark_blocks(page: Path) -> dict[str, str]:
     return dict(found)
 
 
-@pytest.mark.parametrize(("page", "names"), [(README, 1), (DETECTORS, 3)])
-def test_benchmark_tables_are_copies_of_the_generated_report(page: Path, names: int) -> None:
-    blocks, generated = _benchmark_blocks(page), _benchmark_blocks(BENCHMARK)
+def test_benchmark_tables_are_copies_of_the_generated_report() -> None:
+    blocks, generated = _benchmark_blocks(DETECTORS), _benchmark_blocks(BENCHMARK)
 
-    assert len(blocks) == names
+    assert len(blocks) == 3
     for name, table in blocks.items():
         assert table == generated[name]
 
@@ -139,9 +138,8 @@ def test_measured_rates_appear_only_in_benchmark_tables(page: Path) -> None:
     assert set(re.findall(r"\d+(?:\.\d+)?%", text)) <= {"1%", "5%", "40%"}
 
 
-@pytest.mark.parametrize("page", [README, DETECTORS])
-def test_drift_sections_load(page: Path, tmp_path: Path) -> None:
-    sections = [b for b in _yaml_blocks(page) if b.startswith("drift:")]
+def test_drift_sections_load(tmp_path: Path) -> None:
+    sections = [b for b in _yaml_blocks(DETECTORS) if b.startswith("drift:")]
     assert sections
     for section in sections:
         _load(_wrap("scenarios", [{"type": "empty_batch"}]) + section, tmp_path)
@@ -231,3 +229,17 @@ def test_the_spark_versions_in_the_docs_are_the_ones_ci_tests() -> None:
     sentence = f"ested on Spark {', '.join(versions[:-1])} and {versions[-1]}"
     for page in (README, CONFIGURATION, ROOT / "CHANGELOG.md"):
         assert sentence in page.read_text(encoding="utf-8"), page.name
+
+
+def test_every_link_inside_the_docs_leads_somewhere() -> None:
+    for page in (README, *(ROOT / "docs").glob("*.md")):
+        text = page.read_text(encoding="utf-8")
+        links = re.findall(r"\]\((?!https?:)([^)\s]+)\)|(?:src|href)=\"(?!https?:)([^\"]+)\"", text)
+        for file, _, heading in ("".join(link).partition("#") for link in links):
+            target = page.parent / file if file else page
+            assert target.exists(), f"{page.name}: {file}"
+            if heading:
+                prose = re.sub(r"^```.*?^```$", "", target.read_text("utf-8"), flags=re.M | re.S)
+                titles = re.findall(r"^#+ (.+)$", prose, re.M)
+                slugs = {re.sub(r"[^\w\- ]", "", t.lower()).replace(" ", "-") for t in titles}
+                assert heading in slugs, f"{page.name}: {file}#{heading}"

@@ -5,10 +5,10 @@ pipefault reads one YAML file, `pipefault.yaml` by default. [`pipefault init`](#
 ## Let pipefault suggest a config
 
 ```bash
-pipefault init pipelines.orders:transform data/orders.parquet
+pipefault init pipelines/orders.py:transform data/orders.parquet
 ```
 
-This runs your function twice on the data and writes `pipefault.yaml`. Add `--engine pandas` or `--engine spark` if the function takes one of those dataframes, or `-c other.yaml` for another file. It never overwrites one. The data path starts from the current folder, and the function is imported from the folder of the config.
+This runs your function twice on the data and writes `pipefault.yaml`. It finds out whether your function takes a Polars, pandas or Spark dataframe from what its file imports, and from trying. Name the kind yourself with `--engine`, and another file to write with `-c other.yaml`. It never overwrites one. The data path starts from the current folder, and the function is imported from the folder of the config.
 
 | It suggests | When |
 |---|---|
@@ -104,7 +104,7 @@ Unknown settings, repeated keys and unknown ids are errors. Errors name the exac
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `callable` | required | `package.module:function`. It takes one dataframe and returns one |
+| `callable` | required | Your function, as `pipelines/orders.py:transform` or `pipelines.orders:transform`. It takes one dataframe and returns one |
 | `input` | required | A `.parquet` or `.csv` file of test data |
 | `engine` | `polars` | The kind of dataframe your function takes and returns: `polars`, [`pandas`](#pandas) or [`spark`](#spark) |
 
@@ -202,6 +202,37 @@ For `expect: rejection`, `error` is the type that Spark raises, such as `Analysi
 ## Paths and imports
 
 Relative paths (`input`, `output_dir`, `drift.reference`) start from the config file's folder, not from where you run the command. That folder is also put first on the Python import path, so `pipelines.orders` means `pipelines/orders.py` beside the config. Your own dependencies must be installed in the same environment. A module named like one in Python's standard library may not be used, so give it another name.
+
+## Exit codes
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No blocking failure. Warnings and skipped checks are still shown |
+| 1 | A blocking check failed, or the pipeline crashed, under a fault. Or a blocking drift check found drift in the clean input |
+| 2 | The configuration is wrong |
+| 3 | The pipeline fails its contract on clean input, so no faults were tried |
+| 4 | pipefault itself or its environment failed |
+
+## Troubleshooting
+
+The [README](../README.md#it-didnt-work) has the most common problems.
+
+| What you see | What to do |
+|---|---|
+| `gives different results on identical input` | `matches_baseline` needs repeatable output. Remove random values and current times from it |
+| `no assertion applies to this scenario` | Add a check that covers it. By default, `matches_baseline` covers only repeated and shuffled rows. A `scenarios` list replaces that default, so name every scenario you want compared, including those |
+| `skipped`, `nothing was checked` | The output had no values to check. To forbid empty output, add `row_count` with `min: 1` |
+| An error without its details | Run `pipefault run` with `--include-error-messages`. The text can quote your data. `init` has no such option, so call your function on the data in Python instead |
+| PowerShell refuses to activate the virtual environment | Use Command Prompt |
+| Colours you do not want | Set `NO_COLOR=1` |
+
+## Limits
+
+- **Your input file is never modified by pipefault.** If it changes while a run is in progress, the run is reported as an error.
+- **pipefault runs your function with your permissions.** It does not stop it from writing to a database or a remote path.
+- **Code that kills the process gets no report.** pipefault catches crashes and `sys.exit()`, but not `os._exit()` or a crash in native code. In CI, a missing report means nothing was checked, whatever the exit code.
+- **Test data must fit in memory,** and scenarios share one Python process. State your code keeps in global variables carries over from one scenario to the next.
+- **Reports leave out data values.** They hold counts, column names, your settings and the location of errors. If your pipeline turns values into column names, as a pivot does, those names appear. The text of exceptions is included only with `--include-error-messages`, because it can quote your data. `pipefault run -i` shows values on your screen, and saves none.
 
 ## Quoting text
 

@@ -1,71 +1,35 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="pipefault: break the data, check the contract" width="1280">
-</p>
-
-<h1 align="center">pipefault</h1>
-
-<p align="center">
-  <strong>Inject reproducible data faults into a pipeline and check that its data contracts still hold.</strong>
+  <img src="assets/banner.svg" alt="pipefault: break the data before the data breaks you" width="1200">
 </p>
 
 <p align="center">
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#usage">Usage</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="docs/scenarios.md">Faults</a> ·
-  <a href="docs/configuration.md">Checks</a> ·
-  <a href="docs/detectors.md">Drift</a> ·
-  <a href="docs/github-actions.md">GitHub Actions</a> ·
-  <a href="docs/databricks-guide.md">Databricks</a>
+  <strong>Find out what bad data does to your pipeline, before it happens.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/sadowee/pipefault/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sadowee/pipefault/ci.yml?branch=main&label=CI" alt="CI status"></a>
+  <a href="https://github.com/sadowee/pipefault/actions/workflows/ci.yml"><img src="https://github.com/sadowee/pipefault/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://pypi.org/project/pipefault/"><img src="https://img.shields.io/pypi/v/pipefault?label=PyPI" alt="Version on PyPI"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11+-3776ab?logo=python&logoColor=white" alt="Python 3.11 or newer"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11+-3776ab" alt="Python 3.11 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache 2.0 licence"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/mypy-strict-2a6db2" alt="Type-checked with mypy in strict mode"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/lint-ruff-d7ff64" alt="Linted with Ruff"></a>
-  <a href="#project-status"><img src="https://img.shields.io/badge/status-pre--alpha-orange" alt="Status: pre-alpha"></a>
 </p>
 
-A data pipeline can finish successfully and still produce wrong numbers. pipefault breaks a copy of your input on purpose, runs your transformation on it, and tells you whether the output still keeps its promises.
+<p align="center">
+  <img src="assets/demo.gif" alt="Terminal recording. pipefault init writes a config for a pandas function. pipefault run reports that one of four scenarios failed: with repeated rows, values differ in amount for 4 customers. pipefault run -i lists those customers with their clean and wrong amounts." width="1000">
+</p>
 
-It runs on your machine or in CI, and needs no cloud account, service or credentials.
+## What it does
 
-## Features
+A pipeline can finish without an error and still give you wrong numbers. pipefault breaks a copy of your data on purpose, runs your code on it, and tells you if the result changed when it shouldn't have.
 
-| Feature | What you get |
-|---|---|
-| **[Realistic faults](docs/scenarios.md)** | Repeated rows, missing values, changed schemas, late events, half-delivered files, wrong units, outliers |
-| **[Contract checks](docs/configuration.md#how-checks-work)** | Rules for the output, plus a row-by-row comparison with the result from clean data |
-| **[Drift checks](docs/detectors.md)** | Four detectors that say "not enough data" when a large difference could be chance |
-| **Reproducible** | The same input, config, seed and versions inject the same faults |
-| **Honest results** | A skipped check is never shown as a pass. With `matches_baseline`, a pass also says when the output changed |
-| **Private by default** | Reports hold counts, column names, your settings and error locations, not your data values |
-| **Polars, [pandas](#pandas) and [Spark](#spark-and-databricks)** | Your function takes and returns any of these dataframes |
-| **[Built for CI](docs/github-actions.md)** | Clear exit codes, a report on the GitHub Actions summary page, and a pytest helper |
+<p align="center">
+  <img src="assets/what-it-does.png" alt="On a normal day, three orders give totals of 50 for ann and 50 for bob. When order 2 is sent twice, the same function gives ann 80. There is no error, only a wrong total. pipefault runs both, compares them, and reports that duplicate_rows failed because values differ in amount." width="1000">
+</p>
 
-<details>
-<summary><strong>Every fault, check and drift detector</strong></summary>
+It works with **pandas, Polars and Spark**, on your own computer or in CI. It needs no account, and never changes your data file.
 
-<br>
+## Try it in a minute
 
-| | |
-|---|---|
-| **[Faults](docs/scenarios.md)** | |
-| Repeated or missing data | `duplicate_rows`, `null_spike`, `empty_batch`, `truncated_batch` |
-| Schema changes | `drop_column`, `add_column`, `rename_column`, `cast_column` |
-| Late or unordered data | `late_events`, `shuffle_rows` |
-| Changed values | `numeric_shift`, `category_shift`, `outliers` |
-| **[Checks](docs/configuration.md#how-checks-work)** | `not_null`, `unique`, `matches_baseline`, `row_count`, `column_exists`, `allowed_values`, `numeric_range`, `schema_matches` |
-| **[Drift detectors](docs/detectors.md)** | `ks`, `psi`, `jensen_shannon`, `robust_zscore` |
-
-</details>
-
-## Quickstart
-
-You need Python 3.11 or newer:
+You need Python 3.11 or newer.
 
 ```bash
 python3 -m venv .venv
@@ -74,128 +38,115 @@ pip install pipefault
 pipefault demo
 ```
 
-On Windows, use `python` instead of `python3`, and activate with `.venv\Scripts\activate`. If PowerShell refuses to run it, use Command Prompt.
+On Windows, use `python` instead of `python3`, and activate with `.venv\Scripts\activate`.
 
-The demo breaks two versions of a small pipeline on made-up orders. When some orders arrive twice, the first passes the usual checks and still gets revenue wrong. The second gets it right.
+The demo breaks two versions of a small pipeline on made-up orders. The first one looks fine and gets the revenue wrong. The second one gets it right.
 
-## Usage
+## Use it on your own project
 
-**1. Point it at a function** that takes a Polars dataframe and returns one. It can also be [pandas](#pandas) or [Spark](#spark-and-databricks):
+pipefault tests **one function that takes a table and returns a table**. If you have that, you are three commands away.
+
+### 1. Install it where your project runs
+
+Use the same virtual environment as your project, so pipefault can import your code:
+
+```bash
+pip install "pipefault[pandas]"    # or pipefault for Polars, "pipefault[spark]" for Spark
+```
+
+Spark also needs Java 17 on your computer, or 21 with Spark 4.
+
+### 2. Put your steps in a function
+
+Many pipelines start as a script that reads, changes and saves:
+
+```python
+import pandas as pd
+
+orders = pd.read_csv("data/orders.csv")
+totals = orders.groupby("customer_id")[["amount"]].sum()
+totals.to_csv("totals.csv")
+```
+
+Move the middle part into a function. Reading and saving stay outside it:
 
 ```python
 # pipelines/orders.py
-import polars as pl
+import pandas as pd
 
 
-def transform(orders: pl.DataFrame) -> pl.DataFrame:
-    return orders.group_by("customer_id").agg(revenue=pl.col("amount").sum())
+def revenue(orders: pd.DataFrame) -> pd.DataFrame:
+    return orders.groupby("customer_id")[["amount"]].sum()
+
+
+if __name__ == "__main__":
+    revenue(pd.read_csv("data/orders.csv")).to_csv("totals.csv")
 ```
 
-**2. Give it some test data.** This makes 100 orders from 10 customers. Run it from the folder that holds `pipelines`:
+Your script still works as before, and now pipefault can call `revenue` with any data it likes.
 
-```python
-# make_data.py
-from pathlib import Path
+### 3. Let pipefault write the config
 
-import polars as pl
-
-Path("data").mkdir(exist_ok=True)
-pl.DataFrame(
-    {
-        "order_id": range(100),
-        "customer_id": [f"c{i % 10}" for i in range(100)],
-        "amount": [float(i) for i in range(100)],
-    }
-).write_parquet("data/orders.parquet")
-```
-
-**3. Describe the faults and the contract** in `pipefault.yaml`. pipefault can suggest one:
+From your project's folder, name the file, the function, and a CSV or Parquet file with some test data. A few hundred rows are enough:
 
 ```bash
-pipefault init pipelines.orders:transform data/orders.parquet
+pipefault init pipelines/orders.py:revenue data/orders.csv
 ```
 
-This runs your function twice, looks for the columns that identify a row of its result, and picks faults and checks that fit. Its guesses are marked `GUESS`, so read them. It never overwrites a file. You can also write the config yourself:
+This runs your function on the data and writes `pipefault.yaml`, with faults and checks that fit. Read the lines marked `GUESS`, and check that `engine` is the kind of dataframe you use (no such line means Polars). Here is the file, shortened:
 
 ```yaml
 version: 1
 
 pipeline:
-  callable: pipelines.orders:transform
-  input: data/orders.parquet      # Parquet or CSV test data
+  callable: pipelines.orders:revenue
+  engine: pandas
+  input: data/orders.csv
 
 scenarios:
-  - type: duplicate_rows          # a retry sends some orders twice
+  # The source sends some rows twice.
+  - type: duplicate_rows
     fraction: 0.05
-
-  - type: cast_column             # amounts arrive as text
-    column: amount
-    to: String
-    expect: rejection             # stopping with an error is the right response
+  # ... and three more
 
 assertions:
-  - type: unique
-    columns: [customer_id]
-
-  - type: matches_baseline        # repeated orders must not change the result
+  # GUESS: repeated or reordered rows must not change the result.
+  - type: matches_baseline
     keys: [customer_id]
+  # ... and two more
 ```
 
-**4. Run it** with `pipefault run`. The config above gives:
+### 4. Run it
+
+```bash
+pipefault run
+```
 
 ```text
- FAILED  1 of 2 scenarios failed
- pipelines.orders:transform on data/orders.parquet
-
- ✓ passed   clean input     100 rows in, 10 rows out
-
- ✗ failed   duplicate_rows  Appended copies of 5 rows
-              ✗ failed   matches_baseline(customer_id): values differ in revenue (4 rows)
-              ✓ passed   1 other check
-
- ✓ passed   cast_column     Converted column 'amount' from Float64 to String
-              rejected the faulted input with InvalidOperationError, as expected
-              InvalidOperationError at pipelines/orders.py:6
-
- 1 failed, 1 passed
+ ✗ failed   duplicate_rows   Appended copies of 5 rows
+              ✗ failed   matches_baseline(customer_id): values differ in amount (4 rows)
+              ✓ passed   2 other checks
 ```
 
-In a terminal, results are in colour. Set `NO_COLOR=1` to turn that off.
+Read it like this: pipefault sent 5 orders twice, and 4 customers got a wrong total. To see which ones, run `pipefault run -i`, move with the arrow keys, and press Enter.
 
-To see which rows are wrong, add `-i`. Move with the arrow keys and press Enter to open a result. This is the first pipeline of `pipefault demo`:
+### 5. Fix it, and run it again
 
-```text
- FAILED  2 of 2 scenarios failed
-╭──────────────────────────────────────────────────────────────────────────╮
-│   ✓ passed   clean input     500 rows in, 40 rows out                    │
-│ > ✗ failed   duplicate_rows  Appended copies of 25 rows                  │
-│                                                                          │
-│     ✗ failed   matches_baseline(customer_id): values differ in orders    │
-│                (18 rows), revenue (18 rows)                              │
-│                                                                          │
-│     customer_id   column   clean   with fault                            │
-│     customer-001  orders   12      14                                    │
-│     customer-001  revenue  562.75  694.16                                │
-│     customer-003  orders   12      13                                    │
-│     customer-003  revenue  756.47  815.16                                │
-│     and 16 more rows                                                     │
-│                                                                          │
-│     ✓ passed   not_null(customer_id): no nulls                           │
-│     ✓ passed   unique(customer_id): no duplicates                        │
-│                                                                          │
-╰─────────────────────────────── more below ───────────────────────────────╯
- ↑↓ move   enter open or close   q quit
-```
-
-These rows hold values from your data. They appear only on this screen, never in a report.
-
-Every customer is still unique, so an ordinary check passes. But four customers now have the wrong revenue. Counting each order once fixes it:
+Count each order once:
 
 ```python
-return orders.unique("order_id").group_by("customer_id").agg(revenue=pl.col("amount").sum())
+    return orders.drop_duplicates("order_id").groupby("customer_id")[["amount"]].sum()
 ```
 
-**In pytest**, the same suite is one test:
+```text
+ PASSED  4 of 4 scenarios passed
+```
+
+Not every failure is a bug. If a change in the result is fine for you, change the check or remove the fault in `pipefault.yaml`.
+
+### Keep it that way
+
+Add it to your tests, and it runs with the rest of them:
 
 ```python
 from pipefault.testing import check_suite
@@ -205,165 +156,63 @@ def test_orders_pipeline():
     check_suite("pipefault.yaml")
 ```
 
-It fails when `pipefault run` would. If the suite checked nothing, the test is skipped rather than passed.
+Or run it on every pull request with the [GitHub Actions guide](docs/github-actions.md).
 
-**In GitHub Actions**, a blocking failure fails the job. Start from the [example workflow](examples/github-actions/pipefault.yml) and its [guide](docs/github-actions.md).
-
-### pandas
-
-Install the extra, and name the engine:
-
-```bash
-pip install "pipefault[pandas]"
-pipefault init pipelines.orders:transform data/orders.parquet --engine pandas
-```
-
-That writes `engine: pandas` into the config. An index with a name, as after `groupby`, counts as columns of the result. The [guide](docs/configuration.md#pandas) says what else to expect.
-
-### Spark and Databricks
-
-With `engine: spark`, your function takes and returns a Spark dataframe instead:
-
-```yaml
-pipeline:
-  callable: pipelines.revenue:hardened_revenue
-  input: orders.parquet
-  engine: spark
-```
-
-It runs on a small Spark on your own computer, which needs Java 17 or 21. Install it with:
-
-```bash
-pip install "pipefault[spark]"
-```
-
-Try the [Spark example](examples/spark_orders). The [Databricks guide](docs/databricks-guide.md) shows how to move logic out of a notebook to test it, and what a local test cannot prove. pipefault never connects to a workspace. The example's functions also gave the right results in one, on serverless compute.
-
-## How it works
-
-```mermaid
-flowchart TD
-    config["pipefault.yaml"] --> valid{"Is the config valid, and<br/>can every fault be injected?"}
-    input[("Input data")] --> valid
-    valid -- no --> exit2(["Exit 2: config error"])
-    valid -- yes --> clean["<b>Clean run</b><br/>your function, then every check"]
-    clean -- "contract broken:<br/>exit 3, no faults tried" --> report
-    clean -- contract holds --> scenario
-
-    subgraph scenario ["Each scenario, from clean input"]
-        inject["Inject one fault<br/>into a copy"] --> transform["Run your function"]
-        transform --> check["Check the output and<br/>compare it with the clean run"]
-    end
-
-    reference[("Reference data<br/>(optional)")] -.-> drift["Drift checks"]
-    input -. clean input .-> drift
-    scenario -. faulted input .-> drift
-    scenario --> report["<b>Verdict</b><br/>console, JSON, Markdown,<br/>GitHub Actions summary"]
-    drift -.-> report
-```
-
-The clean run comes first, so a pipeline that was already broken is never blamed on a fault. If your function raises an error under a fault, that is a finding about your pipeline. If pipefault itself fails, the run says it proves nothing.
-
-## More detail
-
-<details>
-<summary><strong>Exit codes</strong></summary>
-
-<br>
-
-| Exit code | Meaning |
-|---|---|
-| 0 | No blocking failure. Warnings and skipped checks are still shown |
-| 1 | A blocking check failed, or the pipeline crashed, under a fault. Or a blocking drift check found drift in the clean input |
-| 2 | The configuration is wrong |
-| 3 | The pipeline fails its contract on clean input, so no faults were tried |
-| 4 | pipefault itself or its environment failed |
-
-</details>
-
-<details>
-<summary><strong>Checking whether the input has changed</strong></summary>
-
-<br>
-
-A `drift` section in `pipefault.yaml` compares the input with data from a period you trust:
-
-```yaml
-drift:
-  reference: data/reference.parquet
-  checks:
-    - type: psi
-      columns: [amount, status]
-```
-
-pipefault also runs each check on the faulted inputs, and reports which faults it noticed. Drift is a warning unless you set `blocking: true`. The [guide](docs/detectors.md) helps you choose a detector and a threshold.
-
-</details>
-
-<details>
-<summary><strong>Benchmark: how often does a common drift rule raise a false alarm?</strong></summary>
-
-<br>
-
-A drift check needs a large enough difference *and* enough data to rule out chance. The usual rule for PSI, "above 0.2 is drift", looks only at the first. Here nothing changed, so every alarm is false:
-
-<!-- benchmark: psi rule -->
-| Rows a side | Above threshold, 0.5 added | Above threshold, floored | Chi-square estimate | pipefault alarms | pipefault not enough data |
-| --- | --- | --- | --- | --- | --- |
-| 50 | 74.3% (72.9 to 75.6) | 85.3% (84.2 to 86.4) | 83.431% | 0.4% (0.3 to 0.7) | 73.8% |
-| 100 | 29.5% (28.1 to 30.9) | 38.4% (36.9 to 39.9) | 35.048% | 0.9% (0.6 to 1.2) | 28.6% |
-| 200 | 1.6% (1.2 to 2.0) | 2.1% (1.7 to 2.6) | 1.791% | 0.8% (0.6 to 1.2) | 0.8% |
-| 500 | 0.0% (0.0 to 0.1) | 0.0% (0.0 to 0.1) | under 0.001% | 0.0% (0.0 to 0.1) | 0.0% |
-<!-- end benchmark: psi rule -->
-
-Ranges in brackets are 95% intervals from 4,000 trials per size. "0.5 added" and "floored" are two common ways to treat empty bins: add 0.5 to every bin, or set an empty bin's share to 0.0001. "Chi-square estimate" is how often pipefault expects chance to pass the threshold. The last two columns are what pipefault does with the same data. "Not enough data" is reported as skipped, never as a pass.
-
-The price is that real drift in small samples is often reported as "not enough data" too. The [guide](docs/detectors.md) shows how much each detector catches.
-
-This is synthetic data: 10 bins, normally distributed numbers, seed 0, NumPy and other versions as in the [report](benchmarks/results/report.md). To run it again, set up a [development copy](CONTRIBUTING.md#set-up), then:
-
-```bash
-python -m benchmarks.run --seed 0 --trials 1000
-```
-
-</details>
-
-<details>
-<summary><strong>Troubleshooting</strong></summary>
-
-<br>
+## It didn't work?
 
 | What you see | What to do |
 |---|---|
-| `BASELINE INVALID` | Your function or a check fails on clean input. The lines under `clean input` say which. Checks look at your function's *output*, so they need output column names |
-| `column '...' is not in the input` | Faults change the *input*, so they need input column names |
-| `gives different results on identical input` | `matches_baseline` needs repeatable output. Remove random values and current times from it |
-| `no assertion applies to this scenario` | Add a check that covers it. By default, `matches_baseline` covers only repeated and shuffled rows. A `scenarios` list replaces that default, so name every scenario you want compared, including those |
-| `skipped`, `nothing was checked` | The output had no values to check. To forbid empty output, add `row_count` with `min: 1` |
-| An error without its details | Run again with `--include-error-messages`. The text can quote your data |
+| `command not found: pipefault` | Activate the virtual environment you installed it in |
+| `No module named ...` for a package you use | Install pipefault in the same environment as your project |
+| `must take a dataframe as its first input` | Your function reads its own file. Move the reading out of it, as in [step 2](#2-put-your-steps-in-a-function) |
+| `has no function named ...` | Check the name after the colon. If your file has no functions yet, see [step 2](#2-put-your-steps-in-a-function) |
+| `needs more than one input` | Name a function that takes only the table you want to break. If the others are fixed, wrap it: `def enrich(orders): return join(orders, pd.read_csv("customers.csv"))` |
+| `BASELINE INVALID` | Your function or a check already fails on clean data. The lines under `clean input` say which |
+| `column '...' is not in the input` | Faults use the column names of your input. Checks use those of your result |
 
-Paths and imports start from the config file's folder. Each run writes `report.json` and `report.md` to `.pipefault/runs/` there.
+[More problems and answers](docs/configuration.md#troubleshooting). Still stuck? [Open an issue](https://github.com/sadowee/pipefault/issues) with the command and the message. Leave out any real data.
 
-</details>
+## What it can break and check
 
-## Limits and safety
+| What | Names in the config |
+|---|---|
+| **[Faults](docs/scenarios.md):** repeated or missing data | `duplicate_rows`, `null_spike`, `empty_batch`, `truncated_batch` |
+| Faults: changed columns | `drop_column`, `add_column`, `rename_column`, `cast_column` |
+| Faults: late or unordered data | `late_events`, `shuffle_rows` |
+| Faults: changed values | `numeric_shift`, `category_shift`, `outliers` |
+| **[Checks](docs/configuration.md#how-checks-work)** | `not_null`, `unique`, `matches_baseline`, `row_count`, `column_exists`, `allowed_values`, `numeric_range`, `schema_matches` |
+| **[Drift detectors](docs/detectors.md)** | `ks`, `psi`, `jensen_shannon`, `robust_zscore` |
+
+Drift detectors tell you if today's data looks different from data you trust. They say "not enough data" when the difference could be chance, and a [benchmark](docs/detectors.md#how-well-the-detectors-work) shows what they catch and miss.
+
+## How it works
+
+<p align="center">
+  <img src="assets/how-it-works.png" alt="Four steps: run your function on clean test data, break a copy, run the same function on the broken copy, and compare with the clean result and your rules. Then the next fault starts again from breaking a copy." width="1000">
+</p>
+
+- **The clean run comes first.** If your pipeline was already broken, pipefault says so and tries no faults.
+- **The same seed breaks the same rows,** so you can repeat every failure.
+- **A skipped check is never shown as a pass.** With `matches_baseline`, a pass also tells you if the result changed anyway.
+
+## Before you use it
 
 > [!WARNING]
-> pipefault runs the function you name, with your permissions. Use it only with code you trust and with test data. It does not stop that function from writing to a database or a remote path.
+> pipefault runs your function several times, with your permissions. Use it with code you trust and with test data. If your function writes to a database, it will write there each time.
 
-- **Your input file is never modified by pipefault.** If it changes while a run is in progress, the run is reported as an error.
-- **Code that kills the process gets no report.** pipefault catches crashes and `sys.exit()`, but not `os._exit()` or a crash in native code. In CI, a missing report means nothing was checked, whatever the exit code.
-- **Test data must fit in memory,** and scenarios share one Python process. State your code keeps in global variables carries over from one scenario to the next.
-- **Reports leave out data values.** They hold counts, column names, your settings and the location of errors. If your pipeline turns values into column names, as a pivot does, those names appear. The text of exceptions is included only with `--include-error-messages`, because it can quote your data. `pipefault run -i` shows values on your screen, and saves none.
+- **Reports leave out your data.** They hold counts, column names, settings and error locations. Values appear only on the `-i` screen, or if you ask for them with `--include-error-messages`.
+- **Test data must fit in memory.** A sample is enough.
+- **It is early.** The config format may still change. It is tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3, and on pandas 2.2 and 3.
 
-## Project status
+[All the limits](docs/configuration.md#limits)
 
-Early development: the configuration format may still change. pipefault works with Polars, pandas and Spark dataframes. It is tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3, and on pandas 2.2 and 3. The [design document](docs/superpowers/specs/2026-12-24-foundation-design.md) explains the decisions and what comes next.
+## Learn more
 
-## Contributing
+- [Config and checks](docs/configuration.md), with [pandas](docs/configuration.md#pandas), [Spark](docs/configuration.md#spark) and [exit codes](docs/configuration.md#exit-codes)
+- [Every fault](docs/scenarios.md)
+- [Drift checks](docs/detectors.md)
+- [GitHub Actions](docs/github-actions.md)
+- [Databricks notebooks](docs/databricks-guide.md)
+- [Changelog](CHANGELOG.md)
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup and the checks to run. Report security problems as [SECURITY.md](SECURITY.md) describes. The [changelog](CHANGELOG.md) lists what each version changed.
-
-## Licence
-
-[Apache-2.0](LICENSE)
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as [SECURITY.md](SECURITY.md) describes. Licensed under [Apache-2.0](LICENSE).

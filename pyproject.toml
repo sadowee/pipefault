@@ -70,7 +70,6 @@ path = "src/pipefault/__init__.py"
 content-type = "text/markdown"
 fragments = [{ path = "README.md" }]
 substitutions = [
-    { pattern = '(?s)```mermaid\n.*?```\n', replacement = '[See the diagram on GitHub](#how-it-works).\n' },
     { pattern = '> \[!WARNING\]\n> ', replacement = '> **Warning:** ' },
     { pattern = '(\]\(|href=")#', replacement = '\1https://github.com/sadowee/pipefault#' },
     { pattern = '(\]\(|href=")(?!https://)', replacement = '\1https://github.com/sadowee/pipefault/blob/main/' },
