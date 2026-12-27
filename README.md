@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/sadowee/pipefault/actions/workflows/ci.yml"><img src="https://github.com/sadowee/pipefault/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://pypi.org/project/pipefault/"><img src="https://img.shields.io/pypi/v/pipefault?label=PyPI" alt="Version on PyPI"></a>
+  <a href="https://pypi.org/project/pipefault/"><img src="https://badge.fury.io/py/pipefault.svg" alt="Version on PyPI"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11+-3776ab" alt="Python 3.11 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache 2.0 licence"></a>
 </p>
