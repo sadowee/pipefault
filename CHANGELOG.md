@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
-## Unreleased
+## 0.7.0 (2026-12-27)
 
 - `pipefault run -i` shows which rows changed when a scenario passes but its output differs from the clean run. Until now it only counted them.
 - A function can be named by its file, as in `pipelines/orders.py:transform`. `pipelines.orders:transform` still works.
