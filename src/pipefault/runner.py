@@ -47,6 +47,13 @@ from pipefault.models import (
 from pipefault.scenarios.base import Scenario, scenario_rng
 
 _NEVER_A_REJECTION = (BadReturnError, ImportError, MemoryError, RecursionError)
+# Common methods that the dataframes of only one engine have.
+_ONLY_IN = {
+    "polars": {"group_by", "with_columns", "with_row_index"},
+    "pandas": {"groupby", "assign", "copy", "loc", "iloc", "merge", "reset_index", "sort_values"}
+    | {"dropna", "fillna", "astype", "drop_duplicates"},
+    "spark": {"groupBy", "withColumn", "withColumnRenamed", "createOrReplaceTempView"},
+}
 _BASELINE_PROBLEMS = {
     Status.FAILED: "the pipeline does not honour its contract on clean input",
     Status.ERROR: "a check could not run on the clean output",
@@ -141,9 +148,12 @@ def run_suite(
 
 
 def run_clean_twice(
-    config: PipelineConfig, base_dir: Path
-) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    config: PipelineConfig, base_dir: Path, *, guess_engine: bool = False
+) -> tuple[PipelineConfig, pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """The input, and what the transformation makes of it in each of two runs.
+
+    With ``guess_engine``, the engine that the user's file imports is tried first, then the one
+    of ``config``, then any that an error points to. The config returned names the one that worked.
 
     Raises ``ConfigError`` before anything runs, ``PipelineError`` if the transformation fails
     and ``EngineError`` if the engine does.
@@ -151,13 +161,46 @@ def run_clean_twice(
     frame = load_frame(base_dir / config.input, base_dir)
     if frame.is_empty():
         raise ConfigError(f"{shown_path(base_dir / config.input, base_dir)} has no rows")
-    with import_path(base_dir), closing(get_engine(config.engine)) as engine:
+    with import_path(base_dir):
         transform = load_callable(config.callable, base_dir)
-        engine.check_input(frame)
-        pipeline = _Pipeline(transform, engine, base_dir, include_error_messages=False)
-        first = _clean_output(pipeline, frame, "on clean input")
-        second = _clean_output(pipeline, frame, "when run again on the same input")
-    return frame, first, second
+        engines: list[str] = [config.engine]
+        imported = _imported_engine(transform) if guess_engine else None
+        if imported and imported != config.engine:
+            engines.insert(0, imported)
+        failures: dict[str, PipelineError] = {}
+        for name in engines:  # grows when an error points to another one
+            try:
+                with closing(_engine(name, guessed=name != config.engine)) as engine:
+                    engine.check_input(frame)
+                    pipeline = _Pipeline(transform, engine, base_dir, include_error_messages=False)
+                    first = _clean_output(pipeline, frame, "on clean input")
+                    second = _clean_output(pipeline, frame, "when run again on the same input")
+                return config.model_copy(update={"engine": name}), frame, first, second
+            except PipelineError as error:
+                failures[name] = error
+                if guess_engine and error.engine and error.engine not in engines:
+                    engines.append(error.engine)
+    if len(failures) == 1:
+        raise failures[config.engine]
+    # Any of the guesses can be wrong, so any of the errors can be the one that matters.
+    raise PipelineError("; ".join(f"With {name}: {error}" for name, error in failures.items()))
+
+
+def _engine(name: str, *, guessed: bool) -> Engine:
+    try:
+        return get_engine(name)
+    except ConfigError as error:
+        if guessed:
+            raise ConfigError(f"your function uses {name}, which {error.message}") from error
+        raise
+
+
+def _imported_engine(transform: Callable[..., Any]) -> str | None:
+    """The engine of the one dataframe library that the user's file imports."""
+    known = getattr(inspect.unwrap(transform), "__globals__", {})
+    used = {v.__name__.partition(".")[0] for v in known.values() if inspect.ismodule(v)}
+    used = {"spark" if name == "pyspark" else name for name in used} & set(_ONLY_IN)
+    return used.pop() if len(used) == 1 else None
 
 
 def _clean_output(pipeline: _Pipeline, frame: pl.DataFrame, when: str) -> pl.DataFrame:
@@ -167,8 +210,12 @@ def _clean_output(pipeline: _Pipeline, frame: pl.DataFrame, when: str) -> pl.Dat
     if isinstance(output, BaseException):
         failure = pipeline.describe(output)
         where = f" at {failure.location}" if failure.location else ""
+        engine = pipeline.meant_for(output)
+        hint = f". It gets one {pipeline.engine.name} dataframe, not a file, and must return one"
         raise PipelineError(
             f"the transformation fails {when}: {failure.exception_type}{where}"
+            f"{'' if engine else hint}",
+            engine,
         ) from output
     return output
 
@@ -219,6 +266,17 @@ class _Pipeline:
             else None,
         )
 
+    def meant_for(self, error: BaseException) -> str | None:
+        """The other engine that the user's code seems to be written for, if it failed for that."""
+        if isinstance(error, BadReturnError):
+            return None
+        if isinstance(error, AttributeError):
+            for engine, methods in _ONLY_IN.items():
+                if engine != self.engine.name and error.name in methods:
+                    return engine
+        imported = _imported_engine(self.transform)
+        return imported if imported != self.engine.name else None
+
     def _location(self, error: BaseException) -> str | None:
         """Find the last line of the user's own code that led to the error."""
         code = getattr(inspect.unwrap(self.transform), "__code__", None)
@@ -226,7 +284,8 @@ class _Pipeline:
         for entry in reversed(traceback.extract_tb(error.__traceback__)):
             file = Path(entry.filename).resolve()
             in_project = file.is_relative_to(self.base_dir) and "site-packages" not in file.parts
-            if in_project or file == own_file:
+            # Compiled code, such as pandas's, names files that are not there.
+            if (in_project and file.is_file()) or file == own_file:
                 return f"{shown_path(file, self.base_dir)}:{entry.lineno}"
         if code and own_file:  # a bad return raises in our code, so point at the function
             return f"{shown_path(own_file, self.base_dir)}:{code.co_firstlineno}"
@@ -262,7 +321,10 @@ def _run_baseline(
     try:
         output = pipeline.run(frame)
         if isinstance(output, BaseException):
-            return crashed(output, "the transformation fails on clean input")
+            problem = "the transformation fails on clean input"
+            if engine := pipeline.meant_for(output):
+                problem += f"; it seems to use {engine}, so try engine: {engine}"
+            return crashed(output, problem)
 
         # Without a second run, a random transformation would be blamed on the first fault.
         second = output

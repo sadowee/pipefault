@@ -5,6 +5,10 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 ## Unreleased
 
 - `pipefault run -i` shows which rows changed when a scenario passes but its output differs from the clean run. Until now it only counted them.
+- A function can be named by its file, as in `pipelines/orders.py:transform`. `pipelines.orders:transform` still works.
+- `pipefault init` finds out by itself that a function uses pandas or PySpark. It goes by what your file imports and by the errors it gets. If no kind of dataframe works, it shows the error of each. `pipefault run` names the engine to try.
+- Errors say what to do when a function takes no input or needs more than one, when the file has no such function, when the code is in a `src` folder, and when a function fails on clean data. A function that cannot be called with one dataframe is now refused before it runs (exit code 2).
+- An error inside pandas's compiled code points at the line of your function that led to it.
 
 ## 0.6.0 (2026-12-26)
 

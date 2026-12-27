@@ -838,6 +838,25 @@ def test_a_crash_while_finding_rows_changes_no_result(
     assert (report.status, rows) == (SuiteStatus.FAILED, {})
 
 
+@pytest.mark.parametrize(
+    ("body", "engine"),
+    [
+        ("return df.groupby('customer_id').sum()", "pandas"),
+        ("return df.withColumn('a', 1)", "spark"),
+        ("return df.no_such_method()", None),
+        ("raise ValueError", None),
+    ],
+)
+def test_a_function_for_another_engine_is_recognised(
+    make_project: MakeProject, body: str, engine: str | None
+) -> None:
+    baseline = run(make_project(body)).baseline
+
+    assert baseline.status is Status.FAILED
+    hint = f"; it seems to use {engine}, so try engine: {engine}" if engine else ""
+    assert baseline.problem == f"the transformation fails on clean input{hint}"
+
+
 def pipeline_of(project: Project) -> PipelineConfig:
     return load_config(project.config).config.pipeline
 
@@ -846,7 +865,7 @@ def test_the_clean_input_can_be_run_twice_without_a_suite(make_project: MakeProj
     # The first run must not be able to change what the second one gets.
     project = make_project("return df.insert_column(0, pl.lit(len(calls)).alias('run'))")
 
-    source, first, second = run_clean_twice(pipeline_of(project), project.root)
+    _, source, first, second = run_clean_twice(pipeline_of(project), project.root)
 
     assert_frame_equal(source, ORDERS)
     assert_frame_equal(first.drop("run"), ORDERS)

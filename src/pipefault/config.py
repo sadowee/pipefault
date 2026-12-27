@@ -78,8 +78,20 @@ class _Section(BaseModel):
 EngineName = Literal["polars", "pandas", "spark"]
 
 
+def _module_and_function(spec: str) -> str:
+    """Turn a file, as in ``pipelines/orders.py:transform``, into the module that it is."""
+    file, _, function = spec.replace("\\", "/").removeprefix("./").rpartition(":")
+    name = f"{file.removesuffix('.py').replace('/', '.')}:{function}"
+    if not re.fullmatch(r"\w+(\.\w+)*:\w+", name):
+        raise ValueError(
+            "write it as file:function, for example pipelines/orders.py:transform; the file's "
+            "path starts at the config's folder, and its names have only letters, digits and _"
+        )
+    return name
+
+
 class PipelineConfig(_Section):
-    callable: str = Field(pattern=r"^\w+(\.\w+)*:\w+$")
+    callable: Annotated[str, AfterValidator(_module_and_function)]
     engine: EngineName = "polars"
     input: Path
 

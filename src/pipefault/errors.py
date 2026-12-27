@@ -28,3 +28,8 @@ class EngineError(PipefaultError):
 
 class PipelineError(PipefaultError):
     """The user's transformation fails on clean input. Never holds the text of its exception."""
+
+    def __init__(self, message: str, engine: str | None = None) -> None:
+        super().__init__(message)
+        self.engine = engine
+        """The engine that the transformation seems to be written for, if it is another one."""

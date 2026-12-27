@@ -112,7 +112,7 @@ def run(
 def init(
     function: Annotated[
         str | None,
-        typer.Argument(help="Your function, as module:function.", show_default=False),
+        typer.Argument(help="Your function, as file.py:function.", show_default=False),
     ] = None,
     data: Annotated[
         Path | None,
@@ -123,7 +123,7 @@ def init(
     ] = Path("pipefault.yaml"),
     engine: Annotated[
         EngineName | None,
-        typer.Option(help="The kind of dataframe your function takes, polars by default."),
+        typer.Option(help="The kind of dataframe your function takes. Found out if not given."),
     ] = None,
 ) -> None:
     """Create a config. Never overwrites a file.
@@ -152,7 +152,7 @@ def init(
     if not config.parent.is_dir():
         _show_error(f"Could not write {config}: its folder does not exist")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR])
-    suggestion = _suggest(function, data, engine or "polars", config)
+    suggestion = _suggest(function, data, engine, config)
     _create(config, suggestion.text)
     typer.echo()
     if suggestion.keys:
@@ -164,7 +164,7 @@ def init(
     typer.echo(f" {todo}, then run:\n\n   {command}")
 
 
-def _suggest(function: str, data: Path, engine: EngineName, config: Path) -> Suggestion:
+def _suggest(function: str, data: Path, engine: EngineName | None, config: Path) -> Suggestion:
     """Run the function on the data, or exit with 2, 3 or 4."""
     base_dir = config.resolve().parent
     data = data.parent.resolve() / data.name  # a link to the data keeps its own name
@@ -174,25 +174,31 @@ def _suggest(function: str, data: Path, engine: EngineName, config: Path) -> Sug
             data = Path(os.path.relpath(data, base_dir))
         try:
             pipeline = PipelineConfig.model_validate(
-                {"callable": function, "engine": engine, "input": data}
+                {"callable": function, "engine": engine or "polars", "input": data}
             )
-        except ValidationError:
-            raise ConfigError(
-                f"'{function}' is not a function; write it as module:function, for example "
-                "pipelines.orders:transform for transform in pipelines/orders.py"
-            ) from None
-        source, first, second = run_clean_twice(pipeline, base_dir)
+        except ValidationError as error:
+            why = error.errors()[0]["msg"].removeprefix("Value error, ")
+            raise ConfigError(f"'{function}' does not name a function: {why}") from None
+        pipeline, source, first, second = run_clean_twice(
+            pipeline, base_dir, guess_engine=engine is None
+        )
         if first.is_empty():
             raise PipelineError(
                 "the transformation returns no rows for this data, so there is nothing to check"
             )
         suggestion = suggest(pipeline, source, first, second)
         parse_config(suggestion.text, str(config))
+        if engine is None and pipeline.engine != "polars":
+            used = pipeline.engine
+            typer.echo(f" Your function uses {used}, so the config says engine: {used}.")
         return suggestion
     except KeyboardInterrupt:
         raise
     except PipelineError as error:
-        _show_error(str(error))
+        other = error.engine
+        _show_error(
+            f"{error}{f'. It seems to use {other}, so try --engine {other}' if other else ''}"
+        )
         raise typer.Exit(EXIT_CODES[SuiteStatus.BASELINE_INVALID]) from error
     except ConfigError as error:
         about = f"--engine {engine}: " if error.path == "pipeline.engine" else ""

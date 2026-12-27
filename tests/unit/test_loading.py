@@ -1,6 +1,7 @@
 import importlib
 import py_compile
 import sys
+import uuid
 from pathlib import Path
 from types import ModuleType
 
@@ -112,6 +113,81 @@ def test_an_unusable_callable_is_a_config_error(
     assert caught.value.path == "pipeline.callable"
 
 
+@pytest.mark.parametrize(
+    ("source", "why"),
+    [
+        ("x = 1", "no functions were found in it.*def transform"),
+        (
+            "import os\nfrom shutil import copy\ndef _hidden(df): ...",
+            "no functions were found in it",
+        ),
+        ("def revenue(df): ...\ndef clean(df): ...", "it has: revenue, clean$"),
+        ("def f(): ...", "must take a dataframe as its first input"),
+        ("def f(*, df): ...", "must take a dataframe as its first input"),
+        ("def f(orders, customers): ...", "needs more than one input.*orders, customers"),
+        ("def f(df, *, day): ...", "needs more than one input.*df, day"),
+    ],
+)
+def test_a_function_that_cannot_work_is_explained(tmp_path: Path, source: str, why: str) -> None:
+    module = f"proj_{uuid.uuid4().hex}"
+    (tmp_path / f"{module}.py").write_text(source + "\n")
+
+    with import_path(tmp_path), pytest.raises(ConfigError, match=f"(?s){why}") as caught:
+        load_callable(f"{module}:f", tmp_path)
+
+    assert caught.value.path == "pipeline.callable"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def f(df): ...",
+        "def f(df, day=None, *args, **more): ...",
+        "def f(*frames): ...",
+        "import functools\nf = functools.partial(lambda day, df: df, 1)",
+        "class C:\n    def __call__(self, df): ...\nf = C()",
+        "import functools\ndef inner(df, day): ...\n@functools.wraps(inner)\ndef f(df): ...",
+        "class C:\n    def __call__(self, df): ...\n"
+        "    @property\n    def __signature__(self): raise RuntimeError\nf = C()",
+        "f = dict",  # some built-in callables do not tell their inputs
+    ],
+)
+def test_a_function_that_accepts_one_dataframe_is_loaded(tmp_path: Path, source: str) -> None:
+    module = f"proj_{uuid.uuid4().hex}"
+    (tmp_path / f"{module}.py").write_text(source + "\n")
+
+    with import_path(tmp_path):
+        assert callable(load_callable(f"{module}:f", tmp_path))
+
+
+def test_a_package_in_src_is_found_for_the_reader(tmp_path: Path) -> None:
+    module = f"proj_{uuid.uuid4().hex}"
+    (tmp_path / "src" / module).mkdir(parents=True)
+    (tmp_path / "src" / module / "clean.py").write_text("def f(df): ...\n")
+
+    with import_path(tmp_path), pytest.raises(ConfigError, match=f"src/{module}/clean.py:f"):
+        load_callable(f"{module}.clean:f", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("missing", "advised"), [("{package}", True), ("not_installed_anywhere", False)]
+)
+def test_code_that_needs_its_own_package_is_told_to_install_it(
+    tmp_path: Path, missing: str, advised: bool
+) -> None:
+    package = f"proj_{uuid.uuid4().hex}"
+    folder = tmp_path / "src" / package
+    folder.mkdir(parents=True)
+    (folder / "clean.py").write_text(
+        f"from {missing.format(package=package)} import util\ndef f(df): ...\n"
+    )
+
+    with import_path(tmp_path), pytest.raises(ConfigError) as caught:
+        load_callable(f"src.{package}.clean:f", tmp_path)
+
+    assert ("pip install -e ." in str(caught.value)) is advised
+
+
 @pytest.mark.parametrize("error", ["ImportError", "SyntaxError", "ParseError"])
 def test_an_import_error_the_module_wrote_itself_is_not_quoted(tmp_path: Path, error: str) -> None:
     """It can hold data. Python's own, which name the missing module or the line, are shown."""
@@ -166,7 +242,7 @@ def test_another_projects_helper_is_set_aside(
     """A test file may already have imported a module of the same name."""
     for project in ("one", "two"):
         write(tmp_path / project / helper, f"NAME = {project!r}\n")
-        write(tmp_path / project / "steps_aside.py", f"{statement}\ndef which(): return NAME\n")
+        write(tmp_path / project / "steps_aside.py", f"{statement}\ndef which(_=0): return NAME\n")
     name = helper.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
     monkeypatch.syspath_prepend(tmp_path / "one")
     theirs = importlib.import_module(name)
@@ -203,7 +279,9 @@ def test_a_project_is_imported_afresh_for_every_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """As a new process would. Code can read the environment when it is imported."""
-    write(tmp_path / "afresh.py", "import os\nMODE = os.environ['MODE']\ndef mode(): return MODE\n")
+    write(
+        tmp_path / "afresh.py", "import os\nMODE = os.environ['MODE']\ndef mode(_=0): return MODE\n"
+    )
 
     for expected in ("one", "two"):
         monkeypatch.setenv("MODE", expected)
@@ -275,7 +353,7 @@ def test_a_module_the_test_file_imported_is_imported_again(
     """The test file's copy may be tied to another helper of the same name."""
     write(tmp_path / "tests/aid_six.py", "NAME = 'the wrong helper'\n")
     write(tmp_path / "aid_six.py", "NAME = 'the project'\n")
-    write(tmp_path / "steps_eight.py", "from aid_six import NAME\ndef which(): return NAME\n")
+    write(tmp_path / "steps_eight.py", "from aid_six import NAME\ndef which(_=0): return NAME\n")
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.syspath_prepend(tmp_path / "tests")
     theirs = importlib.import_module("steps_eight")
@@ -301,7 +379,7 @@ def test_nothing_a_project_imported_reaches_the_next_one(tmp_path: Path, link: b
         add = f"import sys\nsys.path[:0] = [{str(shared.parent)!r}, {str(jobs.parent)!r}]\n"
         write(
             jobs / "steps_nine.py",
-            f"{'' if link else add}from aid_nine import NAME\ndef which(): return NAME\n",
+            f"{'' if link else add}from aid_nine import NAME\ndef which(_=0): return NAME\n",
         )
         if link:
             (jobs / "aid_nine.py").symlink_to(shared)
@@ -314,7 +392,7 @@ def test_nothing_a_project_imported_reaches_the_next_one(tmp_path: Path, link: b
 
 
 def test_a_project_module_does_not_stand_in_for_a_standard_one(tmp_path: Path) -> None:
-    write(tmp_path / "this.py", "def which(): return 'project'\n")
+    write(tmp_path / "this.py", "def which(_=0): return 'project'\n")
     assert "this" not in sys.modules
 
     assert run_in(tmp_path, "this:which") == "project"
@@ -324,7 +402,7 @@ def test_a_project_module_does_not_stand_in_for_a_standard_one(tmp_path: Path) -
 
 def test_a_project_below_an_installed_folder_is_still_a_project(tmp_path: Path) -> None:
     project = tmp_path / "site-packages/project"
-    write(project / "jobs_15/steps.py", "def which(): return 'project'\n")
+    write(project / "jobs_15/steps.py", "def which(_=0): return 'project'\n")
 
     assert run_in(project, "jobs_15.steps:which") == "project"
 
@@ -335,7 +413,7 @@ def test_the_hosts_packages_are_left_as_they_were(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(tmp_path / "whole/__init__.py", "steps = 'set by the package'\n")
-    write(tmp_path / "whole/steps.py", "def which(): return 'project'\n")
+    write(tmp_path / "whole/steps.py", "def which(_=0): return 'project'\n")
     monkeypatch.syspath_prepend(tmp_path)
     package = importlib.import_module("whole")
 
@@ -357,11 +435,11 @@ def test_a_namespace_shared_with_an_installed_package_is_left_as_it_was(
     for project in ("one", "two"):
         write(
             tmp_path / project / "acme_ten/jobs.py",
-            f"import acme_ten.core\ndef which(): return acme_ten.core and {project!r}\n",
+            f"import acme_ten.core\ndef which(_=0): return acme_ten.core and {project!r}\n",
         )
         write(
             tmp_path / project / "steps_ten.py",
-            "from acme_ten import jobs\ndef which(): return jobs.which()\n",
+            "from acme_ten import jobs\ndef which(_=0): return jobs.which()\n",
         )
         assert run_in(tmp_path / project, "steps_ten:which") == project
 
@@ -419,7 +497,9 @@ def test_a_folder_of_tests_comes_last(tmp_path: Path, monkeypatch: pytest.Monkey
     write(tmp_path / "shared/aid_17.py", "NAME = 'shared'\n")
     write(tmp_path / "project/tests/aid_17.py", "NAME = 'test helper'\n")
     write(tmp_path / "project/tests/test_steps.py", "")
-    write(tmp_path / "project/steps_17.py", "from aid_17 import NAME\ndef which(): return NAME\n")
+    write(
+        tmp_path / "project/steps_17.py", "from aid_17 import NAME\ndef which(_=0): return NAME\n"
+    )
     monkeypatch.syspath_prepend(tmp_path / "shared")
     monkeypatch.syspath_prepend(tmp_path / "project/tests")
 
@@ -431,7 +511,7 @@ def test_a_folder_hidden_by_another_projects_module_is_refused(
 ) -> None:
     write(tmp_path / "one/aid_eleven.py", "rules = None\n")
     write(tmp_path / "two/aid_eleven/rules.py", "")
-    write(tmp_path / "two/steps_eleven.py", "from aid_eleven import rules\ndef f(): ...\n")
+    write(tmp_path / "two/steps_eleven.py", "from aid_eleven import rules\ndef f(_=0): ...\n")
     monkeypatch.syspath_prepend(tmp_path / "one")
 
     with pytest.raises(ConfigError, match="'aid_eleven'"):
@@ -448,7 +528,7 @@ def test_an_installed_package_may_share_its_name_with_a_folder(
     write(tmp_path / "project/tool_twelve/models.py", "")
     write(
         tmp_path / "project/steps_twelve.py",
-        "from tool_twelve.models import NAME\ndef which(): return NAME\n",
+        "from tool_twelve.models import NAME\ndef which(_=0): return NAME\n",
     )
     monkeypatch.syspath_prepend(installed)
 
@@ -461,10 +541,10 @@ def test_an_installed_package_may_share_its_name_with_a_folder(
 def test_a_module_without_source_is_the_projects_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = write(tmp_path / "steps_13.py", "def which(): return 'project'\n")
+    source = write(tmp_path / "steps_13.py", "def which(_=0): return 'project'\n")
     py_compile.compile(str(source), cfile=str(tmp_path / "steps_13.pyc"))
     source.unlink()
-    write(tmp_path / "site-packages/steps_13.py", "def which(): return 'another'\n")
+    write(tmp_path / "site-packages/steps_13.py", "def which(_=0): return 'another'\n")
     monkeypatch.syspath_prepend(tmp_path / "site-packages")
     monkeypatch.setitem(sys.modules, "steps_13", importlib.import_module("steps_13"))
 

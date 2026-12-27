@@ -42,7 +42,7 @@ STARTER_CONFIG = f"""\
 version: 1
 
 pipeline:
-  # CHANGE: your function, as module:function. It takes and returns a Polars dataframe.
+  # CHANGE: your function, as file.py:function. It takes and returns a Polars dataframe.
   # Imports and paths start from this file's directory.
   callable: pipelines.orders:transform
   # CHANGE: a Parquet or CSV file of test data. It is never modified.

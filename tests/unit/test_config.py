@@ -1,8 +1,9 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from pipefault.config import load_config
+from pipefault.config import PipelineConfig, load_config
 from pipefault.errors import ConfigError
 
 VALID = """
@@ -108,7 +109,7 @@ def test_accepts_the_spark_engine(tmp_path: Path) -> None:
         ("    expect: rejection\n", "", "scenarios[2]", "expect: rejection"),
         ("[missing-customers]", "[missing]", "assertions[1].exclude_scenarios", "'missing'"),
         ("    blocking: false", "    scenarios: [no-amounts]", "assertions[1]", "not both"),
-        ("pipelines.orders:transform", "pipelines.orders", "pipeline.callable", "pattern"),
+        ("pipelines.orders:transform", "pipelines.orders", "pipeline.callable", "file:function"),
         ("    keys: [customer_id]", "    keys: []", "assertions[2].keys", "at least 1"),
     ],
 )
@@ -336,3 +337,26 @@ def test_drift_errors_name_the_exact_path(tmp_path: Path, old: str, new: str, wh
         load_config(write(tmp_path, VALID + DRIFT.replace(old, new)))
 
     assert caught.value.path == where
+
+
+@pytest.mark.parametrize(
+    ("written", "meant"),
+    [
+        ("pipelines/orders.py:transform", "pipelines.orders:transform"),
+        ("./src/app/clean.py:transform", "src.app.clean:transform"),
+        ("src\\app\\clean.py:transform", "src.app.clean:transform"),
+        ("orders.py:transform", "orders:transform"),
+    ],
+)
+def test_a_function_can_be_named_by_its_file(written: str, meant: str) -> None:
+    pipeline = PipelineConfig.model_validate({"callable": written, "input": "a.csv"})
+
+    assert pipeline.callable == meant
+
+
+@pytest.mark.parametrize(
+    "written", ["my-job.py:f", "/home/me/orders.py:f", "../orders.py:f", "a:b:c"]
+)
+def test_a_file_that_cannot_be_imported_is_refused(written: str) -> None:
+    with pytest.raises(ValidationError, match="letters, digits and _"):
+        PipelineConfig.model_validate({"callable": written, "input": "a.csv"})
