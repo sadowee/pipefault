@@ -133,6 +133,9 @@ class Config(_Section):
     drift: DriftConfig | None = None
 
 
+HOW_TO_START = "pipefault run pipelines/orders.py data/orders.csv"
+
+
 @dataclass(frozen=True)
 class LoadedConfig:
     config: Config
@@ -146,7 +149,9 @@ def load_config(path: Path) -> LoadedConfig:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise ConfigError(f"{shown} does not exist") from None  # these messages say everything
+        hint = f". To create it, name your function's file and test data, as in {HOW_TO_START}"
+        hint = hint if path.name == "pipefault.yaml" else ""
+        raise ConfigError(f"{shown} does not exist{hint}") from None  # this says everything
     except OSError as error:  # its full text repeats the path
         raise ConfigError(f"cannot read {shown}: {error.strerror}") from None
     except ValueError as error:

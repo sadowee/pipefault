@@ -51,7 +51,7 @@ def use_terminal(monkeypatch: pytest.MonkeyPatch) -> Terminal:
 
 def exit_code(project: Project, *, interactive: bool) -> int:
     with pytest.raises(typer.Exit) as exit_:
-        cli.run(project.config, interactive=interactive)
+        cli.run(config=project.config, interactive=interactive)
     return int(exit_.value.exit_code)
 
 

@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="Terminal recording. pipefault init writes a config for a pandas function. pipefault run reports that one of four scenarios failed: with repeated rows, values differ in amount for 4 customers. pipefault run -i lists those customers with their clean and wrong amounts." width="1000">
+  <img src="assets/demo.gif" alt="Terminal recording. pipefault run, given a file with a pandas function and a data file, writes a config and reports that one of four scenarios failed: with repeated rows, values differ in amount for 4 customers. pipefault run -i lists those customers with their clean and wrong amounts." width="1000">
 </p>
 
 ## What it does
@@ -44,7 +44,7 @@ The demo breaks two versions of a small pipeline on made-up orders. The first on
 
 ## Use it on your own project
 
-pipefault tests **one function that takes a table and returns a table**. If you have that, you are three commands away.
+pipefault tests **one function that takes a table and returns a table**. If you have that, you are one command away.
 
 ### 1. Install it where your project runs
 
@@ -85,15 +85,41 @@ if __name__ == "__main__":
 
 Your script still works as before, and now pipefault can call `revenue` with any data it likes.
 
-### 3. Let pipefault write the config
+### 3. Run it
 
-From your project's folder, name the file, the function, and a CSV or Parquet file with some test data. A few hundred rows are enough:
+From your project's folder, name the file with your function, and a CSV or Parquet file with some test data. A few hundred rows are enough:
 
 ```bash
-pipefault init pipelines/orders.py:revenue data/orders.csv
+pipefault run pipelines/orders.py data/orders.csv
 ```
 
-This runs your function on the data and writes `pipefault.yaml`, with faults and checks that fit. Read the lines marked `GUESS`, and check that `engine` is the kind of dataframe you use (no such line means Polars). Here is the file, shortened:
+```text
+ ✗ failed   duplicate_rows   Appended copies of 5 rows
+              ✗ failed   matches_baseline(customer_id): values differ in amount (4 rows)
+              ✓ passed   2 other checks
+```
+
+Read it like this: pipefault sent 5 orders twice, and 4 customers got a wrong total. To see which ones, run `pipefault run -i`, move with the arrow keys, and press Enter.
+
+### 4. Fix it, and run it again
+
+Count each order once:
+
+```python
+    return orders.drop_duplicates("order_id").groupby("customer_id")[["amount"]].sum()
+```
+
+```bash
+pipefault run
+```
+
+```text
+ PASSED  4 of 4 scenarios passed
+```
+
+### 5. Make the checks your own
+
+The first run also wrote `pipefault.yaml`, with faults and checks that fit your function. From now on, `pipefault run` alone is enough. Here is the file, shortened:
 
 ```yaml
 version: 1
@@ -116,33 +142,7 @@ assertions:
   # ... and two more
 ```
 
-### 4. Run it
-
-```bash
-pipefault run
-```
-
-```text
- ✗ failed   duplicate_rows   Appended copies of 5 rows
-              ✗ failed   matches_baseline(customer_id): values differ in amount (4 rows)
-              ✓ passed   2 other checks
-```
-
-Read it like this: pipefault sent 5 orders twice, and 4 customers got a wrong total. To see which ones, run `pipefault run -i`, move with the arrow keys, and press Enter.
-
-### 5. Fix it, and run it again
-
-Count each order once:
-
-```python
-    return orders.drop_duplicates("order_id").groupby("customer_id")[["amount"]].sum()
-```
-
-```text
- PASSED  4 of 4 scenarios passed
-```
-
-Not every failure is a bug. If a change in the result is fine for you, change the check or remove the fault in `pipefault.yaml`.
+Read the lines marked `GUESS`, and check that `engine` is the kind of dataframe you use (no such line means Polars). Not every failure is a bug: if a change in the result is fine for you, change the check or remove the fault.
 
 ### Keep it that way
 
@@ -165,7 +165,8 @@ Or run it on every pull request with the [GitHub Actions guide](docs/github-acti
 | `command not found: pipefault` | Activate the virtual environment you installed it in |
 | `No module named ...` for a package you use | Install pipefault in the same environment as your project |
 | `must take a dataframe as its first input` | Your function reads its own file. Move the reading out of it, as in [step 2](#2-put-your-steps-in-a-function) |
-| `has no function named ...` | Check the name after the colon. If your file has no functions yet, see [step 2](#2-put-your-steps-in-a-function) |
+| `has more than one function` | Add the name of the one to test after a colon, as in `pipelines/orders.py:revenue` |
+| `has no function ...` | Check the name after the colon. If your file has no functions yet, see [step 2](#2-put-your-steps-in-a-function) |
 | `needs more than one input` | Name a function that takes only the table you want to break. If the others are fixed, wrap it: `def enrich(orders): return join(orders, pd.read_csv("customers.csv"))` |
 | `BASELINE INVALID` | Your function or a check already fails on clean data. The lines under `clean input` say which |
 | `column '...' is not in the input` | Faults use the column names of your input. Checks use those of your result |
