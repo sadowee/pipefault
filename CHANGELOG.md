@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- One command is enough to start: `pipefault run pipelines/orders.py data/orders.csv` writes the config and runs it. After that, `pipefault run` is enough. If the config is for another function or data, nothing runs.
+- A file with one function that needs exactly one input, not counting `main`, needs no function name, in `pipefault run` and `pipefault init`. With several, the error lists what to type.
+- `pipefault run` without a config says how to make one.
+- `pipefault run | head` no longer reports that pipefault failed. The exit code is that of the run.
+
 ## 0.7.0 (2026-12-27)
 
 - `pipefault run -i` shows which rows changed when a scenario passes but its output differs from the clean run. Until now it only counted them.

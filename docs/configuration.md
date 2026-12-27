@@ -1,14 +1,16 @@
 # Configuration and checks
 
-pipefault reads one YAML file, `pipefault.yaml` by default. [`pipefault init`](#let-pipefault-suggest-a-config) writes one for you. See also [scenarios](scenarios.md), [drift checks](detectors.md) and [GitHub Actions](github-actions.md).
+pipefault reads one YAML file, `pipefault.yaml` by default. [Your first run](#let-pipefault-suggest-a-config) writes one for you. See also [scenarios](scenarios.md), [drift checks](detectors.md) and [GitHub Actions](github-actions.md).
 
 ## Let pipefault suggest a config
 
 ```bash
-pipefault init pipelines/orders.py:transform data/orders.parquet
+pipefault run pipelines/orders.py data/orders.parquet
 ```
 
-This runs your function twice on the data and writes `pipefault.yaml`. It finds out whether your function takes a Polars, pandas or Spark dataframe from what its file imports, and from trying. Name the kind yourself with `--engine`, and another file to write with `-c other.yaml`. It never overwrites one. The data path starts from the current folder, and the function is imported from the folder of the config.
+This runs your function twice on the data, writes `pipefault.yaml` and runs it. If more than one function of the file needs exactly one input, not counting `main`, add the name of the one to test, as in `pipelines/orders.py:transform`. The next time, `pipefault run` is enough. The longer command still works too, and uses the file as you have edited it.
+
+pipefault finds out whether your function takes a Polars, pandas or Spark dataframe from what its file imports, and from trying. Name another file to write with `-c other.yaml`. It never overwrites one. Both paths start from the current folder. The function's file must be in the folder of the config or below it, because imports start there.
 
 | It suggests | When |
 |---|---|
@@ -20,9 +22,9 @@ This runs your function twice on the data and writes `pipefault.yaml`. It finds 
 
 The key is the fewest columns, at most three, that have no nulls and no repeats in the result. Columns that hold values of your input come first, so a total is not mistaken for one. **It is a guess from one dataset:** a column can be unique by accident, above all in a small one, and a row number that your function adds also looks like a key. Each guess is marked `GUESS` in the file. A result with one row has no key, so those checks do not notice a wrong total.
 
-The file holds names of columns and no values. If the function fails or returns no rows, nothing is written and the exit code is 3. It is 2 for a mistake in the command or a file that exists, and 4 for an error in pipefault or its environment.
+The file holds names of columns and no values. If the function fails or returns no rows, nothing is written and the exit code is 3. It is 2 for a mistake in the command or a file that is for another function or data, and 4 for an error in pipefault or its environment.
 
-`pipefault init` alone writes an example to edit, and runs nothing.
+To write the file without running it, use `pipefault init` in place of `pipefault run`. It also lets you name the kind of dataframe, as in `--engine pandas`. `pipefault init` alone writes an example to edit, and runs nothing.
 
 ## A full example
 
@@ -222,7 +224,7 @@ The [README](../README.md#it-didnt-work) has the most common problems.
 | `gives different results on identical input` | `matches_baseline` needs repeatable output. Remove random values and current times from it |
 | `no assertion applies to this scenario` | Add a check that covers it. By default, `matches_baseline` covers only repeated and shuffled rows. A `scenarios` list replaces that default, so name every scenario you want compared, including those |
 | `skipped`, `nothing was checked` | The output had no values to check. To forbid empty output, add `row_count` with `min: 1` |
-| An error without its details | Run `pipefault run` with `--include-error-messages`. The text can quote your data. `init` has no such option, so call your function on the data in Python instead |
+| An error without its details | Run `pipefault run` with `--include-error-messages`. The text can quote your data. Before there is a config, call your function on the data in Python instead |
 | PowerShell refuses to activate the virtual environment | Use Command Prompt |
 | Colours you do not want | Set `NO_COLOR=1` |
 

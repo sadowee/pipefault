@@ -200,7 +200,8 @@ def test_nothing_is_written_if_the_function_gives_nothing_to_check(
     [
         (["{function}"], "both"),
         (["--engine", "spark"], "both"),
-        (["pipelines/orders.py", "data/orders.parquet"], "file:function"),
+        (["pipelines/orders.py", "data/orders.parquet"], "pipelines/orders.py does not exist"),
+        (["orders", "data/orders.parquet"], "file:function"),
         (["{function}", "data/none.parquet"], "data/none.parquet does not exist"),
         (["{function}x", "data/orders.parquet"], "has no function named"),
         (["no_such_module:transform", "data/orders.parquet"], "No module named"),
@@ -227,6 +228,176 @@ def test_a_function_can_be_named_by_its_file(pipeline: Callable[..., str]) -> No
 
     assert result.exit_code == 0, result.output
     assert load_config(Path("pipefault.yaml")).config.pipeline.callable == f"{module}:{function}"
+
+
+@pytest.mark.parametrize("command", ["init", "run"])
+def test_the_only_function_of_a_file_needs_no_name(
+    pipeline: Callable[..., str], command: str
+) -> None:
+    module = pipeline().partition(":")[0]
+    with Path(f"{module}.py").open("a") as file:
+        file.write("\n\ndef _helper(x):\n    pass\n\n\ndef join(a, b):\n    pass\n")
+        file.write("\n\ndef main(path):\n    pass\n\n\ndef log(text=''):\n    pass\n")
+
+    result = invoke(command, f"{module}.py", "data/orders.parquet")
+
+    assert load_config(Path("pipefault.yaml")).config.pipeline.callable == f"{module}:transform"
+    assert result.exit_code == (1 if command == "run" else 0), result.output
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("def load(path): ...\ndef clean(df, *, how=1): ...", "steps.py:load or steps.py:clean"),
+        ("import polars as pl", "no function that takes one dataframe"),
+        # These run without an input, so they would do their work and ignore the faults.
+        ("def main(argv=None): ...", "no function that takes one dataframe"),
+        ("def job(path='orders.csv'): ...", "no function that takes one dataframe"),
+        (
+            "if 1 > 2:\n    ...\ndef f(df): ...\ndef f(df): ...\ndef g(df): ...",
+            "name one: steps.py:f or steps.py:g",
+        ),
+        ("def f(:", "cannot read steps.py"),
+        ("\0", "cannot read steps.py"),
+    ],
+    ids=["several", "none", "main", "a default", "twice", "a mistake", "not text"],
+)
+def test_a_file_that_leaves_the_function_open_is_not_run(code: str, message: str) -> None:
+    Path("steps.py").write_text(f"open('ran', 'w').close()\n{code}\n")
+    ORDERS.write_csv("orders.csv")
+
+    result = invoke("run", "steps.py", "orders.csv")
+
+    assert result.exit_code == 2
+    assert message in result.stderr
+    assert not Path("ran").exists()
+    assert not Path("pipefault.yaml").exists()
+
+
+def test_run_starts_from_a_function_and_its_data(pipeline: Callable[..., str]) -> None:
+    command = ("run", pipeline(), "data/orders.parquet")
+
+    first = invoke(*command)
+
+    assert first.exit_code == 1, first.output
+    assert " CREATED  pipefault.yaml" in first.stdout
+    assert "GUESS" in first.stdout
+    assert " scenarios failed" in first.stdout
+    config = Path("pipefault.yaml")
+    config.write_text(config.read_text().replace("seed: 42", "seed: 7"))
+    for again in (invoke(*command), invoke("run")):
+        assert again.exit_code == 1, again.output
+        assert "CREATED" not in again.stdout
+        assert "seed 7" in again.stdout
+
+
+def test_run_does_not_use_a_config_for_something_else(pipeline: Callable[..., str]) -> None:
+    function = pipeline("open('ran', 'w').close()\nreturn df")
+    invoke("init")
+    before = Path("pipefault.yaml").read_text()
+
+    result = invoke("run", function, "data/orders.parquet")
+
+    assert result.exit_code == 2
+    assert "pipefault.yaml is for pipelines.orders:transform" in result.stderr
+    assert "-c" in result.stderr
+    assert Path("pipefault.yaml").read_text() == before
+    assert not Path("ran").exists()
+
+
+def test_run_writes_where_it_is_told_to(pipeline: Callable[..., str]) -> None:
+    function = pipeline()
+    Path("suites").mkdir()
+    Path(f"{function.partition(':')[0]}.py").rename(f"suites/{function.partition(':')[0]}.py")
+    command = ("run", function, "data/orders.parquet", "-c", "suites/a.yaml")
+
+    assert invoke(*command).exit_code == 1
+    assert invoke(*command).exit_code == 1
+    assert load_config(Path("suites/a.yaml")).config.pipeline.callable == function
+
+
+def test_run_finds_its_config_after_a_function_was_added(pipeline: Callable[..., str]) -> None:
+    file = f"{pipeline().partition(':')[0]}.py"
+    command = ("run", file, "data/orders.parquet")
+    assert invoke(*command).exit_code == 1
+    with Path(file).open("a") as code:
+        code.write("\n\ndef tidy(df):\n    return df\n")
+
+    again = invoke(*command)
+
+    assert again.exit_code == 1, again.output
+    assert " scenarios failed" in again.stdout
+
+
+@pytest.mark.parametrize("named", ["", ":transform"])
+@pytest.mark.parametrize("absolute", [False, True])
+def test_a_file_is_found_from_the_current_folder(
+    pipeline: Callable[..., str], tmp_path: Path, named: str, absolute: bool
+) -> None:
+    module = pipeline().partition(":")[0]
+    Path("suites").mkdir()
+    Path(f"{module}.py").rename(f"suites/{module}.py")
+    file = f"{tmp_path if absolute else '.'}/suites/{module}.py{named}"
+
+    result = invoke("run", file, "data/orders.parquet", "-c", "suites/a.yaml")
+
+    assert result.exit_code == 1, result.output
+    assert load_config(Path("suites/a.yaml")).config.pipeline.callable == f"{module}:transform"
+
+
+def test_a_file_outside_the_folder_of_the_config(
+    pipeline: Callable[..., str], tmp_path: Path
+) -> None:
+    file = f"{pipeline().partition(':')[0]}.py"
+    Path("suites").mkdir()
+
+    result = invoke("run", file, "data/orders.parquet", "-c", "suites/a.yaml")
+
+    assert result.exit_code == 2
+    assert f"{file} is not in the config's folder" in result.stderr
+    assert str(tmp_path) not in result.output
+
+
+def test_a_refusal_shows_no_full_path(pipeline: Callable[..., str], tmp_path: Path) -> None:
+    function = pipeline()
+    invoke("init", function, "data/orders.parquet")
+    config = Path("pipefault.yaml")
+    text = config.read_text().replace("data/orders.parquet", f"{tmp_path.as_posix()}/data/b.csv")
+    config.write_text(text)
+
+    result = invoke("run", function, "data/orders.parquet")
+
+    assert result.exit_code == 2
+    assert "data/b.csv, so nothing was run" in result.stderr
+    assert str(tmp_path) not in result.output
+
+
+def test_run_does_not_follow_a_link_to_nowhere(pipeline: Callable[..., str]) -> None:
+    function = pipeline("open('ran', 'w').close()\nreturn df")
+    Path("pipefault.yaml").symlink_to("elsewhere.yaml")
+
+    result = invoke("run", function, "data/orders.parquet")
+
+    assert result.exit_code == 2
+    assert "already exists" in result.stderr
+    assert not Path("ran").exists()
+
+
+@pytest.mark.parametrize("argument", ["other.yaml", "orders.py"])
+def test_run_needs_the_function_and_the_data(argument: str) -> None:
+    result = invoke("run", argument)
+
+    assert result.exit_code == 2
+    assert "pipefault run pipelines/orders.py data/orders.csv" in result.stderr
+
+
+def test_run_with_a_function_that_fails_writes_nothing(pipeline: Callable[..., str]) -> None:
+    result = invoke("run", pipeline("raise ValueError('SECRET-7')"), "data/orders.parquet")
+
+    assert result.exit_code == 3
+    assert "ValueError" in result.stderr
+    assert "SECRET-7" not in result.output
+    assert not Path("pipefault.yaml").exists()
 
 
 PANDAS_BODIES = {

@@ -85,7 +85,7 @@ def test_colour_is_for_terminals_unless_turned_off(
     project = make_project()
 
     with pytest.raises(typer.Exit):
-        cli.run(project.config)
+        cli.run(config=project.config)
 
     shown = screen.getvalue()
     assert "passed" in shown
@@ -104,7 +104,7 @@ def test_a_tiny_terminal_still_shows_the_reason(
     monkeypatch.setattr(sys, "stdout", screen)
 
     with pytest.raises(typer.Exit):
-        cli.run(make_project(assertions=UNIQUE).config)
+        cli.run(config=make_project(assertions=UNIQUE).config)
 
     assert "unique(order_id): " in screen.getvalue()
 
@@ -115,7 +115,7 @@ def test_errors_in_a_terminal_go_to_stderr(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(sys, "stderr", err)
 
     with pytest.raises(typer.Exit):
-        cli.run(Path("nope.yaml"))
+        cli.run(config=Path("nope.yaml"))
 
     assert "CONFIG ERROR" in err.getvalue()
     assert out.getvalue() == ""
@@ -134,9 +134,38 @@ def test_closed_output_does_not_change_the_exit_code(
     monkeypatch.setattr(sys, "stderr", None)
 
     with pytest.raises(typer.Exit) as exit_:
-        cli.run(project.config)
+        cli.run(config=project.config)
 
     assert exit_.value.exit_code == code
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has another error for this")
+@pytest.mark.parametrize("first_run", [False, True])
+def test_a_reader_that_leaves_early_does_not_change_the_result(
+    make_project: MakeProject, first_run: bool
+) -> None:
+    project = make_project(assertions=UNIQUE)
+    arguments = ["-c", project.config.name]
+    if first_run:  # it says what it creates before anything is run
+        project.config.unlink()
+        (project.root / "total.py").write_text(
+            "def total(df):\n    return df.group_by('customer_id').sum()\n"
+        )
+        arguments += ["total.py", project.data.relative_to(project.root).as_posix()]
+    with subprocess.Popen(  # noqa: S603
+        [sys.executable, "-m", "pipefault", "run", *arguments],
+        cwd=project.root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as process:
+        assert process.stdout
+        assert process.stderr
+        process.stdout.close()  # as `pipefault run | head` can do
+        errors = process.stderr.read()
+
+    assert errors == b""
+    assert process.returncode == 1
+    assert len(reports(project)) == 2
 
 
 def test_nothing_is_coloured_when_piped(
@@ -166,6 +195,17 @@ def test_a_config_mistake_exits_2_and_writes_nothing(make_project: MakeProject) 
     assert result.stderr.startswith(" CONFIG ERROR  Nothing was run\n\n scenarios[0].fraction: ")
     assert result.stdout == ""
     assert reports(project) == []
+
+
+def test_without_a_config_it_says_how_to_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result = invoke("run")
+
+    assert result.exit_code == 2
+    assert "pipefault run pipelines/orders.py data/orders.csv" in result.stderr
 
 
 def test_a_missing_config_exits_2(tmp_path: Path) -> None:

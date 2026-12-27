@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib
 import inspect
@@ -22,6 +23,10 @@ from pipefault.errors import ConfigError
 
 _CALLABLE = "pipeline.callable"
 _INPUT = "pipeline.input"
+_HOW_TO_WRITE_ONE = (
+    "Put the steps between reading and saving your data into one that takes a dataframe and "
+    "returns one, such as def transform(df)"
+)
 
 
 def shown_path(path: Path, base_dir: Path) -> str:
@@ -206,6 +211,38 @@ def _attribute(module: ModuleType, name: str) -> Any:
         return None
 
 
+def find_function(file: Path, base_dir: Path) -> str:
+    """The only function of ``file`` that can take a dataframe. This does not run the file."""
+    shown = shown_path(file, base_dir)
+    if not file.is_file():
+        raise ConfigError(f"{shown} does not exist", _CALLABLE)
+    try:
+        code = ast.parse(file.read_bytes())
+    except (OSError, SyntaxError, ValueError) as error:
+        line = f" in line {error.lineno}" if isinstance(error, SyntaxError) and error.lineno else ""
+        raise ConfigError(
+            f"cannot read {shown} ({type(error).__name__}{line})", _CALLABLE
+        ) from error
+    found = [item for item in code.body if isinstance(item, ast.FunctionDef)]
+    # A main() runs the whole script, which can write files and ignore the input.
+    names = {f.name: None for f in found if f.name[0] != "_" and f.name != "main" and _needs_one(f)}
+    if not names:
+        raise ConfigError(
+            f"{shown} has no function that takes one dataframe. {_HOW_TO_WRITE_ONE}", _CALLABLE
+        )
+    if len(names) > 1:
+        choices = " or ".join(f"{shown}:{name}" for name in names)
+        raise ConfigError(f"{shown} has more than one function, so name one: {choices}", _CALLABLE)
+    return next(iter(names))
+
+
+def _needs_one(function: ast.FunctionDef) -> bool:
+    """Whether it needs exactly one input. One that needs none may not use what it gets."""
+    inputs = function.args
+    needed = len(inputs.posonlyargs) + len(inputs.args) - len(inputs.defaults)
+    return needed == 1 and None not in inputs.kw_defaults  # None: named, without a default
+
+
 def load_callable(spec: str, base_dir: Path) -> Callable[..., Any]:
     """Import ``package.module:function``. This executes the user's module."""
     module_name, _, function_name = spec.partition(":")
@@ -268,10 +305,7 @@ def _functions(module: ModuleType) -> str:
     ]
     if own:
         return f"it has: {', '.join(own)}"
-    return (
-        "no functions were found in it. Put the steps between reading and saving your data into "
-        "one that takes a dataframe and returns one, such as def transform(df)"
-    )
+    return f"no functions were found in it. {_HOW_TO_WRITE_ONE}"
 
 
 def _check_inputs(function: Callable[..., Any], name: str) -> None:

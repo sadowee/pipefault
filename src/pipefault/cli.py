@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import sys
 from contextlib import suppress
@@ -16,9 +17,16 @@ from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
 from pipefault import __version__
-from pipefault.config import EngineName, PipelineConfig, load_config, parse_config
+from pipefault.config import (
+    HOW_TO_START,
+    EngineName,
+    PipelineConfig,
+    load_config,
+    parse_config,
+)
 from pipefault.demo import write_demo
 from pipefault.errors import ConfigError, PipelineError
+from pipefault.loading import find_function, shown_path
 from pipefault.models import EXIT_CODES, EXIT_CONFIG_ERROR, SuiteReport, SuiteStatus
 from pipefault.reporting import (
     render_failure_markdown,
@@ -62,8 +70,23 @@ def main(
             stream.reconfigure(errors="backslashreplace")
 
 
+_Function = Annotated[
+    str | None,
+    typer.Argument(
+        help="Your function's file. If it has several, add the name, as in file.py:function.",
+        show_default=False,
+    ),
+]
+_Data = Annotated[
+    Path | None,
+    typer.Argument(help="A Parquet or CSV file of test data for it.", show_default=False),
+]
+
+
 @app.command()
 def run(
+    function: _Function = None,
+    data: _Data = None,
     config: Annotated[
         Path, typer.Option("--config", "-c", help="The suite to run.", show_default=True)
     ] = Path("pipefault.yaml"),
@@ -85,17 +108,21 @@ def run(
 ) -> None:
     """Run a suite and report whether the pipeline honours its contract.
 
+    The first time, name your function's file and test data. That writes the config, as
+    pipefault init does. From then on, pipefault run alone is enough.
+
     Exit codes: 0 no blocking failure, 1 a blocking failure, 2 a configuration mistake,
     3 the pipeline fails on clean input, 4 an error in pipefault or its environment.
 
-    This imports and runs the Python function named in the config, so use it only with
-    code you trust.
+    This imports and runs your Python function, so use it only with code you trust.
 
     In GitHub Actions, the report also appears on the run's summary page.
     """
     if interactive and not _has_terminal():
         _show_error("-i needs a terminal, for the screen and the keys. Nothing was run.")
         raise typer.Exit(EXIT_CONFIG_ERROR)
+    if function is not None or data is not None:
+        _start(function, data, config)
     wrong_rows: Collected | None = {} if interactive else None
     report = _run_and_report(
         config, include_error_messages=include_error_messages, summary=True, wrong_rows=wrong_rows
@@ -104,20 +131,14 @@ def run(
         _open_view(report, wrong_rows)
     elif report.exit_code and _has_terminal():
         chosen = "" if config == Path("pipefault.yaml") else f" -c {_quoted(config)}"
-        typer.echo(f"\n Look closer: pipefault run -i{chosen}")
+        _say(f"\n Look closer: pipefault run -i{chosen}")
     raise typer.Exit(report.exit_code)
 
 
 @app.command()
 def init(
-    function: Annotated[
-        str | None,
-        typer.Argument(help="Your function, as file.py:function.", show_default=False),
-    ] = None,
-    data: Annotated[
-        Path | None,
-        typer.Argument(help="A Parquet or CSV file of test data for it.", show_default=False),
-    ] = None,
+    function: _Function = None,
+    data: _Data = None,
     config: Annotated[
         Path, typer.Option("--config", "-c", help="The file to create.", show_default=True)
     ] = Path("pipefault.yaml"),
@@ -137,7 +158,7 @@ def init(
     command = f"pipefault run{'' if config == Path('pipefault.yaml') else f' -c {_quoted(config)}'}"
     if function is None and data is None and engine is None:
         _create(config, STARTER_CONFIG)
-        typer.echo(
+        _say(
             "\n It expects a function pipelines.orders:transform and test data in "
             "data/orders.parquet.\n Edit the lines marked CHANGE to use your own, then run:\n"
             f"\n   {command}"
@@ -147,6 +168,48 @@ def init(
         _show_error("give both a function and a data file, or neither for an example")
         raise typer.Exit(EXIT_CONFIG_ERROR)
 
+    suggestion = _create_for(function, data, engine, config)
+    todo = "Read the lines marked GUESS" if suggestion.keys else "Read the file"
+    _say(f" {todo}, then run:\n\n   {command}")
+
+
+def _start(function: str | None, data: Path | None, config: Path) -> None:
+    """Create the config for a function and its data, unless it is there already."""
+    if function is None or data is None:
+        _show_error(
+            f"give both a function's file and a data file, as in {HOW_TO_START}, or neither. "
+            "Another config goes after -c"
+        )
+        raise typer.Exit(EXIT_CONFIG_ERROR)
+    if not config.exists():
+        if _create_for(function, data, None, config).keys:
+            _say(" If that is wrong, change the lines marked GUESS.")
+        _say()
+        return
+    base_dir = config.resolve().parent
+    try:
+        there = load_config(config).config.pipeline
+    except ConfigError:
+        return  # the run will say what is wrong with the file
+    if function.endswith(".py"):  # the config knows which function, however many there are now
+        function += f":{there.callable.partition(':')[2]}"
+    try:
+        asked = _pipeline(function, data, None, base_dir)
+    except ConfigError as error:
+        _show_error(error.message)
+        raise typer.Exit(EXIT_CONFIG_ERROR) from error
+    its_data = base_dir / there.input
+    same_data = os.path.realpath(base_dir / asked.input) == os.path.realpath(its_data)
+    if asked.callable != there.callable or not same_data:
+        _show_error(
+            f"{config} is for {there.callable} on {shown_path(its_data, base_dir)}, so nothing "
+            "was run. Add -c and a new file name, such as -c other.yaml, to keep both"
+        )
+        raise typer.Exit(EXIT_CONFIG_ERROR)
+
+
+def _create_for(function: str, data: Path, engine: EngineName | None, config: Path) -> Suggestion:
+    """Create the config that fits a function and its data, and say what was guessed."""
     # Before the function runs, which can take a while.
     _refuse_existing(config)
     if not config.parent.is_dir():
@@ -154,31 +217,44 @@ def init(
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR])
     suggestion = _suggest(function, data, engine, config)
     _create(config, suggestion.text)
-    typer.echo()
+    _say()
     if suggestion.keys:
         keys = " and ".join(one_line(key) for key in suggestion.keys)
-        typer.echo(f" One row of your result seems to be identified by {keys}.")
+        _say(f" One row of your result seems to be identified by {keys}.")
     for note in suggestion.notes:
-        typer.echo(f" {note}")
-    todo = "Read the lines marked GUESS" if suggestion.keys else "Read the file"
-    typer.echo(f" {todo}, then run:\n\n   {command}")
+        _say(f" {note}")
+    return suggestion
+
+
+def _pipeline(
+    function: str, data: Path, engine: EngineName | None, base_dir: Path
+) -> PipelineConfig:
+    data = data.parent.resolve() / data.name  # a link to the data keeps its own name
+    # Windows has no relative path from one drive to another.
+    with suppress(ValueError):
+        data = Path(os.path.relpath(data, base_dir))
+    if named := re.fullmatch(r"(.+\.py)(:\w+)?", function):
+        # From the current folder, as any path in a command, or else from the config's.
+        file = Path(named[1]) if Path(named[1]).is_file() else base_dir / named[1]
+        name = named[2] or f":{find_function(file, base_dir)}"
+        file = file.parent.resolve() / file.name
+        if not file.is_relative_to(base_dir):
+            raise ConfigError(f"{file.name} is not in the config's folder, where imports start")
+        function = f"{file.relative_to(base_dir).as_posix()}{name}"
+    try:
+        return PipelineConfig.model_validate(
+            {"callable": function, "engine": engine or "polars", "input": data}
+        )
+    except ValidationError as error:
+        why = error.errors()[0]["msg"].removeprefix("Value error, ")
+        raise ConfigError(f"'{function}' does not name a function: {why}") from None
 
 
 def _suggest(function: str, data: Path, engine: EngineName | None, config: Path) -> Suggestion:
     """Run the function on the data, or exit with 2, 3 or 4."""
     base_dir = config.resolve().parent
-    data = data.parent.resolve() / data.name  # a link to the data keeps its own name
     try:
-        # Windows has no relative path from one drive to another.
-        with suppress(ValueError):
-            data = Path(os.path.relpath(data, base_dir))
-        try:
-            pipeline = PipelineConfig.model_validate(
-                {"callable": function, "engine": engine or "polars", "input": data}
-            )
-        except ValidationError as error:
-            why = error.errors()[0]["msg"].removeprefix("Value error, ")
-            raise ConfigError(f"'{function}' does not name a function: {why}") from None
+        pipeline = _pipeline(function, data, engine, base_dir)
         pipeline, source, first, second = run_clean_twice(
             pipeline, base_dir, guess_engine=engine is None
         )
@@ -190,7 +266,7 @@ def _suggest(function: str, data: Path, engine: EngineName | None, config: Path)
         parse_config(suggestion.text, str(config))
         if engine is None and pipeline.engine != "polars":
             used = pipeline.engine
-            typer.echo(f" Your function uses {used}, so the config says engine: {used}.")
+            _say(f" Your function uses {used}, so the config says engine: {used}.")
         return suggestion
     except KeyboardInterrupt:
         raise
@@ -237,10 +313,10 @@ def demo() -> None:
         _show_error(f"Could not write the demo to {directory}: {error}")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR]) from error
 
-    typer.echo(" Two pipelines add up revenue per customer from the same 500 made-up orders.\n")
+    _say(" Two pipelines add up revenue per customer from the same 500 made-up orders.\n")
     _show(_heading("1. The naive pipeline", "It works on clean data."))
     first = _run_and_report(naive)
-    typer.echo(
+    _say(
         "\n Some orders arrived twice, so revenue is too high. The output has no nulls and no"
         "\n duplicate customers, so ordinary checks pass. Comparing with the clean run finds it.\n"
     )
@@ -252,10 +328,10 @@ def demo() -> None:
     second = _run_and_report(hardened)
 
     if (first.status, second.status) != (SuiteStatus.FAILED, SuiteStatus.PASSED):
-        typer.echo(err=True)
+        _say(err=True)
         _show_error("The demo did not behave as designed. Please report this.")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR])
-    typer.echo(
+    _say(
         "\n The first pipeline failed on purpose: that is what a broken contract looks like."
         f"\n Look closer:\n\n   pipefault run -i -c {naive}"
     )
@@ -263,6 +339,15 @@ def demo() -> None:
 
 def _heading(title: str, text: str) -> RenderableType:
     return Group(Text(f" {title}", "bold cyan"), Text(f" {text}\n"))
+
+
+def _say(text: str = "", *, end: str = "\n", err: bool = False) -> None:
+    try:
+        typer.echo(f"{text}{end}", nl=False, err=err)
+    except BrokenPipeError:
+        # The reader has left, as with "| head". That says nothing about the pipeline.
+        stream = sys.stderr if err else sys.stdout
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
 
 
 def _show(view: RenderableType, *, err: bool = False) -> None:
@@ -274,7 +359,7 @@ def _show(view: RenderableType, *, err: bool = False) -> None:
         console.width = max(console.width, 60)
         console.print(view)
     else:
-        typer.echo(plain(view), nl=False, err=err)
+        _say(plain(view), end="", err=err)
 
 
 def _show_error(text: str) -> None:
@@ -332,7 +417,7 @@ def _run_and_report(
         )
         directory = write_reports(report, loaded.base_dir / loaded.config.run.output_dir)
         _show(report_view(report, marks=_can_print_marks()))
-        typer.echo(f" Report  {_relative(directory / 'report.md')}")  # never wrapped, to copy it
+        _say(f" Report  {_relative(directory / 'report.md')}")  # never wrapped, to copy it
     except KeyboardInterrupt:
         raise
     except BaseException as error:  # Polars panics are not Exceptions
