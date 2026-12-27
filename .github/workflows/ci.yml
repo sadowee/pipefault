@@ -20,12 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The newest of everything.
+          # The newest of everything. For a Mac, see mac.yml.
           - os: ubuntu-latest
-            python-version: "3.14"
-            pins: ""
-          # An Intel Mac, because GitHub kept jobs for its ARM ones waiting until they were cancelled.
-          - os: macos-15-intel
             python-version: "3.14"
             pins: ""
           - os: windows-latest
