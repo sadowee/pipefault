@@ -1,3 +1,4 @@
+import re
 import sys
 import textwrap
 import uuid
@@ -180,6 +181,7 @@ def test_nothing_runs_if_the_folder_is_missing(pipeline: Callable[..., str]) -> 
         ("raise ValueError('SECRET-7')", 3, "fails on clean input: ValueError at "),
         ("return df.lazy()", 3, "Call .collect() on it first"),
         ("return df.clear()", 3, "returns no rows"),
+        ("return pl.read_csv(df)", 3, "It gets one polars dataframe, not a file"),
     ],
 )
 def test_nothing_is_written_if_the_function_gives_nothing_to_check(
@@ -198,7 +200,7 @@ def test_nothing_is_written_if_the_function_gives_nothing_to_check(
     [
         (["{function}"], "both"),
         (["--engine", "spark"], "both"),
-        (["pipelines/orders.py", "data/orders.parquet"], "module:function"),
+        (["pipelines/orders.py", "data/orders.parquet"], "file:function"),
         (["{function}", "data/none.parquet"], "data/none.parquet does not exist"),
         (["{function}x", "data/orders.parquet"], "has no function named"),
         (["no_such_module:transform", "data/orders.parquet"], "No module named"),
@@ -216,6 +218,105 @@ def test_mistakes_in_the_command(
     assert result.exit_code == 2
     assert message in result.stderr
     assert not Path("pipefault.yaml").exists()
+
+
+def test_a_function_can_be_named_by_its_file(pipeline: Callable[..., str]) -> None:
+    module, _, function = pipeline().partition(":")
+
+    result = invoke("init", f"{module}.py:{function}", "data/orders.parquet")
+
+    assert result.exit_code == 0, result.output
+    assert load_config(Path("pipefault.yaml")).config.pipeline.callable == f"{module}:{function}"
+
+
+PANDAS_BODIES = {
+    "imported": "return pd.DataFrame(df).groupby('customer_id')[['amount']].sum()",
+    "not imported": "return df.groupby('customer_id').agg(total=('amount', 'sum'))",
+}
+
+
+@pytest.mark.parametrize("body", PANDAS_BODIES.values(), ids=PANDAS_BODIES)
+def test_a_pandas_function_needs_no_option(pipeline: Callable[..., str], body: str) -> None:
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    function = pipeline(body)
+    if "pd." in body:
+        file = Path(f"{function.partition(':')[0]}.py")
+        file.write_text(file.read_text().replace("import polars as pl", "import pandas as pd"))
+
+    result = invoke("init", function, "data/orders.parquet")
+
+    assert result.exit_code == 0, result.output
+    assert load_config(Path("pipefault.yaml")).config.pipeline.engine == "pandas"
+    assert "uses pandas" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("imports", "body", "engine"),
+    [
+        ("import pandas as pd", "return df[['customer_id', 'amount']]", "pandas"),
+        ("import pandas as pd", "return df.unique('customer_id')", "polars"),
+        ("import pandas as pd\nimport polars as pl", "return df[['customer_id']]", "polars"),
+    ],
+    ids=["works on both", "works on polars only", "imports both"],
+)
+def test_the_imports_decide_if_both_kinds_would_work(
+    pipeline: Callable[..., str], imports: str, body: str, engine: str
+) -> None:
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    function = pipeline(body)
+    file = Path(f"{function.partition(':')[0]}.py")
+    file.write_text(file.read_text().replace("import polars as pl", imports))
+
+    result = invoke("init", function, "data/orders.parquet")
+
+    assert result.exit_code == 0, result.output
+    assert load_config(Path("pipefault.yaml")).config.pipeline.engine == engine
+    assert ("uses pandas" in result.stdout) is (engine == "pandas")
+
+
+def test_a_pandas_function_without_the_extra_says_what_to_install(
+    pipeline: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    function = pipeline(PANDAS_BODIES["not imported"])
+    monkeypatch.setitem(sys.modules, "pyarrow", None)
+
+    result = invoke("init", function, "data/orders.parquet")
+
+    assert result.exit_code == 2
+    assert "uses pandas" in result.stderr
+    assert "pipefault[pandas]" in result.stderr
+
+
+def test_a_wrong_guess_does_not_hide_the_first_error(pipeline: Callable[..., str]) -> None:
+    pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    function = pipeline("return df.select(col('typo'))")
+    file = Path(f"{function.partition(':')[0]}.py")
+    file.write_text(
+        file.read_text().replace(
+            "import polars as pl", "import pandas as pd\nfrom polars import col"
+        )
+    )
+
+    result = invoke("init", function, "data/orders.parquet")
+
+    assert result.exit_code == 3
+    fails = "the transformation fails on clean input"
+    # Which error it is depends on the version of pandas.
+    assert re.search(rf"With pandas: {fails}: \w+ at {re.escape(str(file))}:6", result.stderr)
+    assert f"With polars: {fails}: ColumnNotFoundError at {file}:6" in result.stderr
+    assert "--engine" not in result.stderr
+
+
+def test_an_engine_the_user_named_is_not_replaced(pipeline: Callable[..., str]) -> None:
+    function = pipeline(PANDAS_BODIES["not imported"])
+
+    result = invoke("init", function, "data/orders.parquet", "--engine", "polars")
+
+    assert result.exit_code == 3
+    assert "seems to use pandas, so try --engine pandas" in result.stderr
 
 
 def test_without_pyspark_the_message_says_what_needs_it(

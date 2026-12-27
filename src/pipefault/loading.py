@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import inspect
 import os
 import sys
 import sysconfig
@@ -221,6 +222,15 @@ def load_callable(spec: str, base_dir: Path) -> Callable[..., Any]:
             # The real path goes first, as it can contain the other: /private/tmp and /tmp.
             for full in (os.path.realpath(error.path), str(error.path)):
                 reason = reason.replace(full, shown)
+        missing = error.name if isinstance(error, ModuleNotFoundError) else None
+        src = base_dir / "src"
+        if missing and ((src / missing).is_dir() or (src / f"{missing}.py").is_file()):
+            install = "install your project with pip install -e ."
+            if module_name.partition(".")[0] == missing and _own_file(module_name, src):
+                file = f"src/{module_name.replace('.', '/')}.py"
+                reason += f"; write {file}:{function_name} instead. If that fails too, {install}"
+            else:
+                reason += f"; it is in the src folder, so {install}"
         raise ConfigError(
             f"importing '{module_name}' raised {type(error).__name__}{reason}", _CALLABLE
         ) from error
@@ -238,7 +248,54 @@ def load_callable(spec: str, base_dir: Path) -> Callable[..., Any]:
         )
     function = getattr(module, function_name, None)
     if function is None:
-        raise ConfigError(f"'{module_name}' has no function named '{function_name}'", _CALLABLE)
+        raise ConfigError(
+            f"'{module_name}' has no function named '{function_name}'; {_functions(module)}",
+            _CALLABLE,
+        )
     if not callable(function):
         raise ConfigError(f"'{spec}' is not callable", _CALLABLE)
+    _check_inputs(function, function_name)
     return function  # type: ignore[no-any-return]
+
+
+def _functions(module: ModuleType) -> str:
+    own = [
+        name
+        for name, value in vars(module).items()
+        if inspect.isfunction(value)
+        and value.__module__ == module.__name__
+        and not name.startswith("_")
+    ]
+    if own:
+        return f"it has: {', '.join(own)}"
+    return (
+        "no functions were found in it. Put the steps between reading and saving your data into "
+        "one that takes a dataframe and returns one, such as def transform(df)"
+    )
+
+
+def _check_inputs(function: Callable[..., Any], name: str) -> None:
+    try:
+        # A decorated function is called through its wrapper, which can need fewer inputs.
+        signature = inspect.signature(function, follow_wrapped=False)
+    except Exception:  # some built-in callables do not tell, and an object can raise anything
+        return
+    try:
+        signature.bind(object())
+    except TypeError:
+        needed = [
+            p.name
+            for p in signature.parameters.values()
+            if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+        ]
+        if len(needed) > 1:
+            problem = (
+                f"'{name}' needs more than one input ({', '.join(needed)}), but pipefault gives it "
+                "one dataframe. Name a function that takes only that and gets the rest itself"
+            )
+        else:
+            problem = (
+                f"'{name}' must take a dataframe as its first input and return one; read and save "
+                "your data outside of it"
+            )
+        raise ConfigError(problem, _CALLABLE) from None
