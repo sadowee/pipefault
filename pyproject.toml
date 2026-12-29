@@ -23,10 +23,12 @@ keywords = [
     "data-drift",
     "data-quality",
     "databricks",
+    "duckdb",
     "fault-injection",
     "pandas",
     "polars",
     "pyspark",
+    "sql",
     "testing",
 ]
 classifiers = [
@@ -43,6 +45,8 @@ classifiers = [
 spark = ["pyspark>=3.5", "tzdata"]
 # Polars converts through PyArrow, and 16.1 is the first that takes NumPy 2.
 pandas = ["pandas>=2.2", "pyarrow>=16.1"]
+# DuckDB takes and returns tables through PyArrow.
+sql = ["duckdb>=1.2", "pyarrow>=16.1"]
 
 [project.urls]
 Repository = "https://github.com/sadowee/pipefault"
@@ -104,7 +108,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 # Optional extras, so mypy must see the same with and without them.
-module = ["pyspark", "pyspark.*", "py4j", "py4j.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*"]
+module = ["pyspark", "pyspark.*", "py4j", "py4j.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*", "duckdb"]
 follow_imports = "skip"
 ignore_missing_imports = true
 

@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- pipefault tests SQL: `pipefault run models/revenue.sql data/orders.csv`. DuckDB runs the query, so you need no server. Install it with `pipefault[sql]`.
+- A query can join other tables. pipefault finds their files next to your data file and lists them in the config, under the new setting `tables`. They get no faults, and the report lists them.
+
 ## 0.8.0 (2026-12-27)
 
 - One command is enough to start: `pipefault run pipelines/orders.py data/orders.csv` writes the config and runs it. After that, `pipefault run` is enough. If the config is for another function or data, nothing runs.

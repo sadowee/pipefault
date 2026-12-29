@@ -17,4 +17,8 @@ def get_engine(name: str) -> Engine:
         from pipefault.engines.pandas import PandasEngine
 
         return PandasEngine()
+    if name == "duckdb":
+        from pipefault.engines.duckdb import DuckDBEngine
+
+        return DuckDBEngine()
     return PolarsEngine()

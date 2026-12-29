@@ -7,10 +7,17 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 import yaml
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.assertions.builtins import (
@@ -75,11 +82,17 @@ class _Section(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-EngineName = Literal["polars", "pandas", "spark"]
+EngineName = Literal["polars", "pandas", "spark", "duckdb"]
+
+
+def is_query(spec: str) -> bool:
+    return spec.lower().endswith(".sql")
 
 
 def _module_and_function(spec: str) -> str:
     """Turn a file, as in ``pipelines/orders.py:transform``, into the module that it is."""
+    if is_query(spec):
+        return spec.replace("\\", "/").removeprefix("./")
     file, _, function = spec.replace("\\", "/").removeprefix("./").rpartition(":")
     name = f"{file.removesuffix('.py').replace('/', '.')}:{function}"
     if not re.fullmatch(r"\w+(\.\w+)*:\w+", name):
@@ -94,6 +107,18 @@ class PipelineConfig(_Section):
     callable: Annotated[str, AfterValidator(_module_and_function)]
     engine: EngineName = "polars"
     input: Path
+    tables: dict[str, Path] = {}
+    """The other tables that a query reads. They get no faults."""
+
+    @model_validator(mode="after")
+    def _only_queries_run_in_duckdb(self) -> Self:
+        if is_query(self.callable):
+            if self.engine != "duckdb":
+                raise ValueError("a .sql file needs engine: duckdb")
+        elif self.engine == "duckdb" or self.tables:
+            what = "engine: duckdb" if self.engine == "duckdb" else "tables"
+            raise ValueError(f"{what} is only for a .sql file, not for a function")
+        return self
 
 
 class RunConfig(_Section):

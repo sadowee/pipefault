@@ -174,6 +174,11 @@ def run_facts(report: SuiteReport, escape: Escape) -> list[str]:
         f"input {escape(report.input.path)}",
         f"{report.input.rows} rows",
         f"sha256 {escape(report.input.sha256[:12])}",
+        *(
+            f"{escape(name)} from {escape(table.path)}, {table.rows} rows, "
+            f"sha256 {escape(table.sha256[:12])}"
+            for name, table in report.tables.items()
+        ),
         f"engine {escape(report.engine)}",
         versions,
     ]

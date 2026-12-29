@@ -143,6 +143,9 @@ class SparkEngine:
 
         return _breaks_down(str(error), isinstance(error, PythonException))
 
+    def explain(self, error: BaseException) -> str | None:  # noqa: ARG002
+        return None
+
     def to_polars(self, result: Any) -> pl.DataFrame:
         from pyspark.sql import DataFrame
 

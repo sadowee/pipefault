@@ -158,6 +158,8 @@ class SuiteReport(_Result):
     callable: str
     engine: str
     input: InputInfo
+    tables: dict[str, InputInfo] = {}
+    """The other tables of a query, by name."""
     versions: dict[str, str]
     baseline: BaselineResult
     scenarios: list[ScenarioResult] = []

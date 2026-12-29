@@ -12,7 +12,7 @@ import polars as pl
 import yaml
 
 from pipefault.assertions.baseline import MatchesBaseline
-from pipefault.config import PipelineConfig
+from pipefault.config import PipelineConfig, is_query
 from pipefault.errors import ConfigError
 from pipefault.scenarios.base import Scenario
 from pipefault.scenarios.batch import TruncatedBatch
@@ -152,16 +152,22 @@ def suggest(
     faults_text, checks_text = "\n".join(scenarios), "\n".join(checks)
     todo = "Read the lines marked GUESS" if keys else "Read it"
     engine = "" if pipeline.engine == "polars" else f"  engine: {pipeline.engine}\n"
+    tables = "".join(
+        f"    {_plain(name)}: {_plain(path.as_posix())}\n" for name, path in pipeline.tables.items()
+    )
+    if tables:
+        tables = f"  # The query also reads these. They get no faults.\n  tables:\n{tables}"
+    source_code = "query" if is_query(pipeline.callable) else "function"
     text = f"""\
-# Suggested by pipefault init from the result of your function.
+# Suggested by pipefault init from the result of your {source_code}.
 # {todo}, then run: pipefault run
 
 version: 1
 
 pipeline:
-  callable: {pipeline.callable}
-{engine}  input: {_yaml([pipeline.input.as_posix()])[1:-1]}
-
+  callable: {_plain(pipeline.callable)}
+{engine}  input: {_plain(pipeline.input.as_posix())}
+{tables}
 run:
   seed: 42
 
@@ -236,6 +242,10 @@ def _fits(scenario: Scenario, source: pl.DataFrame) -> bool:
     except ConfigError:
         return False
     return True
+
+
+def _plain(name: str) -> str:
+    return _yaml([name])[1:-1]
 
 
 def _yaml(names: Iterable[str]) -> str:

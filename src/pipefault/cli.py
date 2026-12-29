@@ -21,10 +21,13 @@ from pipefault.config import (
     HOW_TO_START,
     EngineName,
     PipelineConfig,
+    is_query,
     load_config,
     parse_config,
 )
 from pipefault.demo import write_demo
+from pipefault.engines import get_engine
+from pipefault.engines.duckdb import find_tables
 from pipefault.errors import ConfigError, PipelineError
 from pipefault.loading import find_function, shown_path
 from pipefault.models import EXIT_CODES, EXIT_CONFIG_ERROR, SuiteReport, SuiteStatus
@@ -73,7 +76,8 @@ def main(
 _Function = Annotated[
     str | None,
     typer.Argument(
-        help="Your function's file. If it has several, add the name, as in file.py:function.",
+        help="Your function's file, or a .sql file. If a file has several functions, add the "
+        "name, as in file.py:function.",
         show_default=False,
     ),
 ]
@@ -233,6 +237,12 @@ def _pipeline(
     # Windows has no relative path from one drive to another.
     with suppress(ValueError):
         data = Path(os.path.relpath(data, base_dir))
+    if is_query(function):
+        file = Path(function) if Path(function).is_file() else base_dir / function
+        with suppress(ValueError):
+            file = Path(os.path.relpath(file.parent.resolve() / file.name, base_dir))
+        function = file.as_posix()
+        engine = engine or "duckdb"
     if named := re.fullmatch(r"(.+\.py)(:\w+)?", function):
         # From the current folder, as any path in a command, or else from the config's.
         file = Path(named[1]) if Path(named[1]).is_file() else base_dir / named[1]
@@ -247,6 +257,8 @@ def _pipeline(
         )
     except ValidationError as error:
         why = error.errors()[0]["msg"].removeprefix("Value error, ")
+        if engine == "duckdb" or is_query(function):
+            raise ConfigError(why) from None
         raise ConfigError(f"'{function}' does not name a function: {why}") from None
 
 
@@ -255,6 +267,9 @@ def _suggest(function: str, data: Path, engine: EngineName | None, config: Path)
     base_dir = config.resolve().parent
     try:
         pipeline = _pipeline(function, data, engine, base_dir)
+        if is_query(pipeline.callable):
+            get_engine(pipeline.engine)  # says how to install it if it is missing
+            pipeline = pipeline.model_copy(update={"tables": find_tables(pipeline, base_dir)})
         pipeline, source, first, second = run_clean_twice(
             pipeline, base_dir, guess_engine=engine is None
         )
@@ -264,7 +279,9 @@ def _suggest(function: str, data: Path, engine: EngineName | None, config: Path)
             )
         suggestion = suggest(pipeline, source, first, second)
         parse_config(suggestion.text, str(config))
-        if engine is None and pipeline.engine != "polars":
+        for name, path in pipeline.tables.items():
+            _say(f" {one_line(name)} comes from {one_line(path.as_posix())}, and gets no faults.")
+        if engine is None and pipeline.engine not in ("polars", "duckdb"):
             used = pipeline.engine
             _say(f" Your function uses {used}, so the config says engine: {used}.")
         return suggestion
@@ -277,7 +294,9 @@ def _suggest(function: str, data: Path, engine: EngineName | None, config: Path)
         )
         raise typer.Exit(EXIT_CODES[SuiteStatus.BASELINE_INVALID]) from error
     except ConfigError as error:
-        about = f"--engine {engine}: " if error.path == "pipeline.engine" else ""
+        about = ""
+        if error.path == "pipeline.engine":
+            about = f"--engine {engine}: " if engine else f"{function} "
         _show_error(f"{about}{error.message}")
         raise typer.Exit(EXIT_CONFIG_ERROR) from error
     except BaseException as error:  # Polars panics are not Exceptions

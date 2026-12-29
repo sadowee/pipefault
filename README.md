@@ -25,7 +25,7 @@ A pipeline can finish without an error and still give you wrong numbers. pipefau
   <img src="assets/what-it-does.png" alt="On a normal day, three orders give totals of 50 for ann and 50 for bob. When order 2 is sent twice, the same function gives ann 80. There is no error, only a wrong total. pipefault runs both, compares them, and reports that duplicate_rows failed because values differ in amount." width="1000">
 </p>
 
-It works with **pandas, Polars and Spark**, on your own computer or in CI. It needs no account, and never changes your data file.
+It works with **pandas, Polars, Spark and SQL**, on your own computer or in CI. It needs no account, and never changes your data file.
 
 ## Try it in a minute
 
@@ -51,12 +51,14 @@ pipefault tests **one function that takes a table and returns a table**. If you 
 Use the same virtual environment as your project, so pipefault can import your code:
 
 ```bash
-pip install "pipefault[pandas]"    # or pipefault for Polars, "pipefault[spark]" for Spark
+pip install "pipefault[pandas]"    # or pipefault for Polars, "pipefault[spark]" for Spark, "pipefault[sql]" for SQL
 ```
 
 Spark also needs Java 17 on your computer, or 21 with Spark 4.
 
 ### 2. Put your steps in a function
+
+Have a SQL query instead? Skip this step, and use your `.sql` file in place of `pipelines/orders.py` below. [More about SQL](docs/configuration.md#sql).
 
 Many pipelines start as a script that reads, changes and saves:
 
@@ -203,13 +205,13 @@ Drift detectors tell you if today's data looks different from data you trust. Th
 
 - **Reports leave out your data.** They hold counts, column names, settings and error locations. Values appear only on the `-i` screen, or if you ask for them with `--include-error-messages`.
 - **Test data must fit in memory.** A sample is enough.
-- **It is early.** The config format may still change. It is tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3, and on pandas 2.2 and 3.
+- **It is early.** The config format may still change. It is tested on Spark 3.5, 4.0, 4.1, 4.2 and 4.3, on pandas 2.2 and 3, and on DuckDB 1.2 and 2.0.
 
 [All the limits](docs/configuration.md#limits)
 
 ## Learn more
 
-- [Config and checks](docs/configuration.md), with [pandas](docs/configuration.md#pandas), [Spark](docs/configuration.md#spark) and [exit codes](docs/configuration.md#exit-codes)
+- [Config and checks](docs/configuration.md), with [SQL](docs/configuration.md#sql), [pandas](docs/configuration.md#pandas), [Spark](docs/configuration.md#spark) and [exit codes](docs/configuration.md#exit-codes)
 - [Every fault](docs/scenarios.md)
 - [Drift checks](docs/detectors.md)
 - [GitHub Actions](docs/github-actions.md)
