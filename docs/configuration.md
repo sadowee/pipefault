@@ -10,7 +10,7 @@ pipefault run pipelines/orders.py data/orders.parquet
 
 This runs your function twice on the data, writes `pipefault.yaml` and runs it. If more than one function of the file needs exactly one input, not counting `main`, add the name of the one to test, as in `pipelines/orders.py:transform`. The next time, `pipefault run` is enough. The longer command still works too, and uses the file as you have edited it.
 
-pipefault finds out whether your function takes a Polars, pandas or Spark dataframe from what its file imports, and from trying. Name another file to write with `-c other.yaml`. It never overwrites one. Both paths start from the current folder. The function's file must be in the folder of the config or below it, because imports start there.
+pipefault finds out whether your function takes a Polars, pandas or Spark dataframe from what its file imports, and from trying. For a query, name a [`.sql` file](#sql) instead. Name another file to write with `-c other.yaml`. It never overwrites one. Both paths start from the current folder. The function's file must be in the folder of the config or below it, because imports start there.
 
 | It suggests | When |
 |---|---|
@@ -106,13 +106,50 @@ Unknown settings, repeated keys and unknown ids are errors. Errors name the exac
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `callable` | required | Your function, as `pipelines/orders.py:transform` or `pipelines.orders:transform`. It takes one dataframe and returns one |
+| `callable` | required | Your function, as `pipelines/orders.py:transform` or `pipelines.orders:transform`. It takes one dataframe and returns one. Or a [`.sql` file](#sql) |
 | `input` | required | A `.parquet` or `.csv` file of test data |
-| `engine` | `polars` | The kind of dataframe your function takes and returns: `polars`, [`pandas`](#pandas) or [`spark`](#spark) |
+| `engine` | `polars` | The kind of dataframe your function takes and returns: `polars`, [`pandas`](#pandas) or [`spark`](#spark). For a `.sql` file, `duckdb` |
+| `tables` | none | Only for a [`.sql` file](#sql): the files of the other tables that the query reads |
 
 CSV types are inferred from every row, and dates are parsed where possible. The input is never modified. If it changes during a run, the run is an error.
 
 The function runs in the pipefault process with your permissions, so only use code you trust.
+
+## SQL
+
+pipefault can test a query in a `.sql` file. It runs the query with [DuckDB](https://duckdb.org), a small SQL database that works inside pipefault, so you need no server. You need the `sql` extra, which is new in pipefault 0.9.0. It is a download of 46 to 84 MB, because DuckDB needs PyArrow too.
+
+```bash
+pip install "pipefault[sql]"
+pipefault run models/revenue.sql data/orders.csv
+```
+
+`orders.csv` becomes the table `orders`, and the faults go into it. If the query also reads `customers`, pipefault looks for `customers.csv` or `customers.parquet` next to your data file. It writes what it found into the config:
+
+```yaml
+pipeline:
+  callable: models/revenue.sql
+  engine: duckdb
+  input: data/orders.csv
+  tables:
+    customers: data/customers.csv
+```
+
+- **Tables under `tables` get no faults.** The input is the one table that is not listed there. To put faults into `customers` instead, run `pipefault run models/revenue.sql data/customers.csv -c customers.yaml`.
+- **Longer names work,** such as `dev.main.orders`. Only the last part has to match the file. If the query reads one table, no name has to match.
+- **The file needs exactly one `SELECT`,** which can start with `WITH`. A dbt model with `{{ ref('orders') }}` in it is a template: use the finished SQL that `dbt compile` puts in `target/compiled`.
+- **It must be SQL that DuckDB knows.** Most common SQL is. A function that only Snowflake, BigQuery or SQL Server has is an error that names it.
+- **The query sees only these tables.** It cannot read files or use the network.
+- **The same data gives the same result.** The time zone is always UTC, whatever your computer uses, and DuckDB uses one thread, because with more the last digits of a total can change from run to run. `now()` and `random()` still change.
+- **To reject bad input,** call `error('...')` in the query and use [`expect: rejection`](scenarios.md).
+
+Some habits of DuckDB show up in the results:
+
+- **A total of whole numbers is a decimal** without decimal places, which `schema_matches` shows as `Decimal(38, 0)`.
+- **A column without a name,** such as `count(*)`, is called `count_star()`. Name it with `as`.
+- **Categories arrive as text.**
+- **Upper and lower case are the same.** Data with columns `Amount` and `amount` is refused, because a query could not tell them apart.
+- **Lengths of time cannot be read,** and neither can 128-bit whole numbers in the input. The error names the column. For a length of time in the result, use `date_diff()` or `epoch()`.
 
 ## pandas
 

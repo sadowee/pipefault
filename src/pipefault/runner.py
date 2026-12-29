@@ -26,9 +26,10 @@ import polars as pl
 from pipefault import __version__
 from pipefault.assertions.base import Assertion, CheckOutcome, WrongRows
 from pipefault.assertions.baseline import MatchesBaseline
-from pipefault.config import Config, LoadedConfig, PipelineConfig
+from pipefault.config import Config, LoadedConfig, PipelineConfig, is_query
 from pipefault.drift import DriftChecks
 from pipefault.engines import Engine, get_engine
+from pipefault.engines.duckdb import Query, load_query
 from pipefault.errors import BadReturnError, ConfigError, EngineError, PipelineError
 from pipefault.loading import file_sha256, import_path, load_callable, load_frame, shown_path
 from pipefault.models import (
@@ -97,7 +98,12 @@ def run_suite(
     # The engine comes before the user's module, or a missing PySpark would look like their
     # failed import.
     with import_path(base_dir), closing(get_engine(config.pipeline.engine)) as engine:
-        transform = load_callable(config.pipeline.callable, base_dir)
+        transform = _transform(config.pipeline, base_dir)
+        joined = transform.tables if isinstance(transform, Query) else {}
+        table_infos = {
+            name: _input_info(base_dir / path, base_dir, joined[name])
+            for name, path in config.pipeline.tables.items()
+        }
         _check_scenarios_fit(config, frame)
         engine.check_input(frame)  # after their module, to find a session that it started
         pipeline = _Pipeline(transform, engine, base_dir, include_error_messages)
@@ -118,6 +124,9 @@ def run_suite(
         error = "the input file changed during the run, so results cannot be trusted"
     elif drift and _changed(reference_path, reference_info):
         error = "the reference file changed during the run, so results cannot be trusted"
+    for name, path in config.pipeline.tables.items():
+        if error is None and _changed(base_dir / path, table_infos[name]):
+            error = f"{table_infos[name].path} changed during the run, so results cannot be trusted"
     return SuiteReport(
         run=RunInfo(
             id=f"{started:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}",
@@ -128,9 +137,10 @@ def run_suite(
             baseline, clean_output is not None, scenarios, [c.status for c in drift_checks], error
         ),
         seed=config.run.seed,
-        callable=config.pipeline.callable,
+        callable=transform.file if isinstance(transform, Query) else config.pipeline.callable,
         engine=config.pipeline.engine,
         input=input_info,
+        tables=table_infos,
         versions={
             "pipefault": __version__,
             "python": platform.python_version(),
@@ -162,7 +172,7 @@ def run_clean_twice(
     if frame.is_empty():
         raise ConfigError(f"{shown_path(base_dir / config.input, base_dir)} has no rows")
     with import_path(base_dir):
-        transform = load_callable(config.callable, base_dir)
+        transform = _transform(config, base_dir)
         engines: list[str] = [config.engine]
         imported = _imported_engine(transform) if guess_engine else None
         if imported and imported != config.engine:
@@ -184,6 +194,12 @@ def run_clean_twice(
         raise failures[config.engine]
     # Any of the guesses can be wrong, so any of the errors can be the one that matters.
     raise PipelineError("; ".join(f"With {name}: {error}" for name, error in failures.items()))
+
+
+def _transform(pipeline: PipelineConfig, base_dir: Path) -> Callable[..., Any]:
+    if is_query(pipeline.callable):
+        return load_query(pipeline, base_dir)
+    return load_callable(pipeline.callable, base_dir)
 
 
 def _engine(name: str, *, guessed: bool) -> Engine:
@@ -212,6 +228,9 @@ def _clean_output(pipeline: _Pipeline, frame: pl.DataFrame, when: str) -> pl.Dat
         where = f" at {failure.location}" if failure.location else ""
         engine = pipeline.meant_for(output)
         hint = f". It gets one {pipeline.engine.name} dataframe, not a file, and must return one"
+        if pipeline.engine.name == "duckdb":
+            hint = f": {failure.message}" if failure.message else ""
+            hint += ". The query must be in DuckDB's SQL"
         raise PipelineError(
             f"the transformation fails {when}: {failure.exception_type}{where}"
             f"{'' if engine else hint}",
@@ -263,7 +282,7 @@ class _Pipeline:
             # Our own text names columns and types, and says what to return instead.
             message=str(error)
             if self.include_error_messages or isinstance(error, BadReturnError)
-            else None,
+            else self.engine.explain(error),
         )
 
     def meant_for(self, error: BaseException) -> str | None:
@@ -279,6 +298,8 @@ class _Pipeline:
 
     def _location(self, error: BaseException) -> str | None:
         """Find the last line of the user's own code that led to the error."""
+        if isinstance(self.transform, Query):
+            return self.transform.file
         code = getattr(inspect.unwrap(self.transform), "__code__", None)
         own_file = Path(code.co_filename).resolve() if code else None
         for entry in reversed(traceback.extract_tb(error.__traceback__)):
