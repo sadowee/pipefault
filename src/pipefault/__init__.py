@@ -1,3 +1,3 @@
 """Inject reproducible data faults into a pipeline and check its data contracts."""
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
