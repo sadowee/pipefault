@@ -172,8 +172,6 @@ Here you need no Python function. Name the query, and a file with test data for 
 
 **pipefault never logs in to Snowflake.** It translates your query and runs it in DuckDB on your computer. That tests the logic of the query, but it is an imitation: we have not compared the results with a real Snowflake account. The report names the functions that we have not tested.
 
-Snowflake and dbt support is new and not in version 0.9.0.
-
 More about [SQL](docs/configuration.md#sql), and about [Snowflake and dbt](docs/snowflake-and-dbt.md), also without a login in a pull request.
 
 ## It didn't work?

@@ -8,7 +8,7 @@ pipefault can test Snowflake's SQL and dbt models on your own computer or in a p
 pip install "pipefault[snowflake]"
 ```
 
-This is new and not in version 0.9.0.
+This is new in pipefault 0.10.0.
 
 ## A dbt model
 
