@@ -51,14 +51,14 @@ pipefault tests **one function that takes a table and returns a table**. If you 
 Use the same virtual environment as your project, so pipefault can import your code:
 
 ```bash
-pip install "pipefault[pandas]"    # or pipefault for Polars, "pipefault[spark]" for Spark, "pipefault[sql]" for SQL
+pip install "pipefault[pandas]"    # or pipefault for Polars, "pipefault[spark]" for Spark, "pipefault[sql]" for SQL, "pipefault[snowflake]" for Snowflake
 ```
 
 Spark also needs Java 17 on your computer, or 21 with Spark 4.
 
 ### 2. Put your steps in a function
 
-Have a SQL query instead? Skip this step, and use your `.sql` file in place of `pipelines/orders.py` below. [More about SQL](docs/configuration.md#sql).
+Have a SQL query instead? Skip this step, and use your `.sql` file in place of `pipelines/orders.py` below. [More about SQL](docs/configuration.md#sql), and about [Snowflake and dbt](docs/snowflake-and-dbt.md).
 
 Many pipelines start as a script that reads, changes and saves:
 
@@ -216,6 +216,7 @@ Drift detectors tell you if today's data looks different from data you trust. Th
 - [Drift checks](docs/detectors.md)
 - [GitHub Actions](docs/github-actions.md)
 - [Databricks notebooks](docs/databricks-guide.md)
+- [Snowflake and dbt](docs/snowflake-and-dbt.md)
 - [Changelog](CHANGELOG.md)
 
 Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as [SECURITY.md](SECURITY.md) describes. Licensed under [Apache-2.0](LICENSE).

@@ -1,6 +1,6 @@
 # Snowflake and dbt design
 
-Status: waiting for the maintainer's approval.
+Status: approved by the maintainer on 2027-01-01.
 
 ## Why
 
@@ -52,7 +52,7 @@ If the query fails on clean input because of an unknown function, and `dialect` 
 dbt writes `target/manifest.json`, which holds each model as it was written and as finished SQL. pipefault reads only that file.
 
 1. The project is the nearest folder above the `.sql` file with a `dbt_project.yml`. The manifest is in `DBT_TARGET_PATH`, or else in `target`.
-2. If the manifest has a model with this file's path, its finished SQL is the query.
+2. If the manifest has a model of this project with this file's path, its finished SQL is the query. An installed package can have a file with the same path.
 3. If not, the file is a plain `.sql` file, as now. This includes the files in `target/compiled`.
 
 | What is found | What happens |
@@ -81,7 +81,7 @@ Models and sources are matched to files as for any query: `DEV.PUBLIC.stg_orders
 | SQLGlot alone | 203 | 18 | 16 |
 | With the corrections below, as a prototype | 226 | 10 | 1 |
 
-The last wrong one, `object_keys`, will be refused.
+The last wrong one, `object_keys`, will be refused. Columns in place of fixed values, and a review of the code, later showed more differences, which are in the table below.
 
 | Snowflake | SQLGlot's result in DuckDB | Correction |
 |---|---|---|
@@ -90,6 +90,13 @@ The last wrong one, `object_keys`, will be refused.
 | Adding days to a date gives a date | A date with a time | Convert it back |
 | `'abc'::varchar(2)` is an error | `abc` | Check the length |
 | `listagg` of nothing is empty text | Null | Empty text |
+| A time as text has milliseconds, and `2.0` is `2` | `10:00:00` and `2.0` | Write it as Snowflake does |
+| `j[0]` is the first item of a JSON list | A letter, if the JSON is a text column | Read the JSON |
+| A float of 2.5 as a whole number is 3 | 2 | Round first |
+| `flatten` of something that is not a list or an object gives no rows | One row | Give no rows |
+| `array_agg` of nothing is an empty list | Null | An empty list |
+| `object_construct` leaves out empty values | Keeps them | Refused, as is `object_keys` |
+| `interval '3' days` added to a date gives a time | The same as `interval '3 days'` | Refused, because `interval '3 days'` gives a date |
 | `flatten` | Does not run | Rewrite it for DuckDB, with `input` and `outer`. Its other options are refused |
 
 **JSON arrives as text.** A `VARIANT` column is a text column in the CSV or Parquet file, with the JSON in it.
@@ -128,7 +135,7 @@ For dbt we also considered starting `dbt compile` ourselves. It needs the user's
 
 ## Tests
 
-- The table of expressions, on the oldest and the newest allowed versions. Each result comes from Snowflake's documentation.
+- The table of expressions, on the oldest and the newest allowed versions. The results come from Snowflake's documentation, or from what we know of Snowflake where that says nothing, as about `ln(0)`.
 - Every row of the tables above.
 - Small manifests as dbt 1.12 and dbt 2.0 write them, with made-up names. The tests do not need dbt.
 - A dbt model with a join, `qualify`, JSON and `flatten` runs from the first command to the report, and a fault in it is caught.

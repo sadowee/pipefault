@@ -23,11 +23,13 @@ keywords = [
     "data-drift",
     "data-quality",
     "databricks",
+    "dbt",
     "duckdb",
     "fault-injection",
     "pandas",
     "polars",
     "pyspark",
+    "snowflake",
     "sql",
     "testing",
 ]
@@ -47,6 +49,8 @@ spark = ["pyspark>=3.5", "tzdata"]
 pandas = ["pandas>=2.2", "pyarrow>=16.1"]
 # DuckDB takes and returns tables through PyArrow.
 sql = ["duckdb>=1.2", "pyarrow>=16.1"]
+# Older versions of DuckDB, and other versions of SQLGlot, give other results for some queries.
+snowflake = ["duckdb>=2.0", "pyarrow>=16.1", "sqlglot>=30.41,<31"]
 
 [project.urls]
 Repository = "https://github.com/sadowee/pipefault"
@@ -108,7 +112,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 # Optional extras, so mypy must see the same with and without them.
-module = ["pyspark", "pyspark.*", "py4j", "py4j.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*", "duckdb"]
+module = ["pyspark", "pyspark.*", "py4j", "py4j.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*", "duckdb", "sqlglot", "sqlglot.*"]
 follow_imports = "skip"
 ignore_missing_imports = true
 

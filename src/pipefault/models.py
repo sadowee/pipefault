@@ -160,6 +160,10 @@ class SuiteReport(_Result):
     input: InputInfo
     tables: dict[str, InputInfo] = {}
     """The other tables of a query, by name."""
+    translated_from: str | None = None
+    """The dialect of a query that DuckDB ran in translation."""
+    untested: list[str] = []
+    """What the query uses whose translation pipefault's own tests do not cover."""
     versions: dict[str, str]
     baseline: BaselineResult
     scenarios: list[ScenarioResult] = []
