@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- The [dbt guide](docs/snowflake-and-dbt.md#when-a-model-reads-other-models) says how to get test data for a model that reads other models, with dbt's Jaffle Shop as an example.
+
 ## 0.10.0 (2027-01-01)
 
 - pipefault tests Snowflake's SQL without a Snowflake account. It translates the query and runs it in DuckDB. Install it with `pipefault[snowflake]`, and add `--dialect snowflake` the first time. It is a close imitation, not Snowflake itself: what we know to differ is corrected or refused, and the report names what we have not tested.
