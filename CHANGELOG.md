@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change the configuration format or the report format.
 
+## Unreleased
+
+- pipefault tests Snowflake's SQL without a Snowflake account. It translates the query and runs it in DuckDB. Install it with `pipefault[snowflake]`, and add `--dialect snowflake` the first time. It is a close imitation, not Snowflake itself: what we know to differ is corrected or refused, and the report names what we have not tested.
+- In a dbt project for Snowflake or DuckDB, `pipefault run models/revenue.sql data/orders.csv` tests the SQL that `dbt compile` made of the model. pipefault never starts dbt or connects to a database. A model of a dbt project for another database is now refused, and so is one that has changed since `dbt compile`. Until now, a model without a template in it ran as a plain file.
+
 ## 0.9.0 (2026-12-29)
 
 - pipefault tests SQL: `pipefault run models/revenue.sql data/orders.csv`. DuckDB runs the query, so you need no server. Install it with `pipefault[sql]`.

@@ -83,6 +83,7 @@ class _Section(BaseModel):
 
 
 EngineName = Literal["polars", "pandas", "spark", "duckdb"]
+DialectName = Literal["duckdb", "snowflake"]
 
 
 def is_query(spec: str) -> bool:
@@ -109,14 +110,17 @@ class PipelineConfig(_Section):
     input: Path
     tables: dict[str, Path] = {}
     """The other tables that a query reads. They get no faults."""
+    dialect: DialectName = "duckdb"
+    """Whose SQL the query is in. DuckDB always runs it."""
 
     @model_validator(mode="after")
     def _only_queries_run_in_duckdb(self) -> Self:
         if is_query(self.callable):
             if self.engine != "duckdb":
                 raise ValueError("a .sql file needs engine: duckdb")
-        elif self.engine == "duckdb" or self.tables:
-            what = "engine: duckdb" if self.engine == "duckdb" else "tables"
+        elif self.engine == "duckdb" or self.tables or "dialect" in self.model_fields_set:
+            what = "tables" if self.tables else "dialect"
+            what = "engine: duckdb" if self.engine == "duckdb" else what
             raise ValueError(f"{what} is only for a .sql file, not for a function")
         return self
 

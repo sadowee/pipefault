@@ -25,7 +25,7 @@ A pipeline can finish without an error and still give you wrong numbers. pipefau
   <img src="assets/what-it-does.png" alt="On a normal day, three orders give totals of 50 for ann and 50 for bob. When order 2 is sent twice, the same function gives ann 80. There is no error, only a wrong total. pipefault runs both, compares them, and reports that duplicate_rows failed because values differ in amount." width="1000">
 </p>
 
-It works with **pandas, Polars, Spark and SQL**, on your own computer or in CI. It needs no account, and never changes your data file.
+It works with **pandas, Polars, Spark and SQL**, and with **Snowflake queries and dbt models**. It runs on your own computer or in CI, never connects to a database, and never changes your data file.
 
 ## Try it in a minute
 
@@ -44,21 +44,19 @@ The demo breaks two versions of a small pipeline on made-up orders. The first on
 
 ## Use it on your own project
 
-pipefault tests **one function that takes a table and returns a table**. If you have that, you are one command away.
+pipefault tests **one function that takes a table and returns a table**. If you have that, you are one command away. If you have a SQL query or a dbt model, [start here](#sql-snowflake-and-dbt).
 
 ### 1. Install it where your project runs
 
 Use the same virtual environment as your project, so pipefault can import your code:
 
 ```bash
-pip install "pipefault[pandas]"    # or pipefault for Polars, "pipefault[spark]" for Spark, "pipefault[sql]" for SQL
+pip install "pipefault[pandas]"
 ```
 
-Spark also needs Java 17 on your computer, or 21 with Spark 4.
+For Polars, `pip install pipefault` is enough. For Spark, use `"pipefault[spark]"`, and Java 17 on your computer, or 21 with Spark 4.
 
 ### 2. Put your steps in a function
-
-Have a SQL query instead? Skip this step, and use your `.sql` file in place of `pipelines/orders.py` below. [More about SQL](docs/configuration.md#sql).
 
 Many pipelines start as a script that reads, changes and saves:
 
@@ -160,6 +158,24 @@ def test_orders_pipeline():
 
 Or run it on every pull request with the [GitHub Actions guide](docs/github-actions.md).
 
+## SQL, Snowflake and dbt
+
+Here you need no Python function. Name the query, and a file with test data for the table it reads:
+
+| You have | Install | Run |
+|---|---|---|
+| A DuckDB query | `"pipefault[sql]"` | `pipefault run revenue.sql data/orders.csv` |
+| A Snowflake query | `"pipefault[snowflake]"` | `pipefault run revenue.sql data/orders.csv --dialect snowflake` |
+| A dbt model on Snowflake or DuckDB | `"pipefault[snowflake]"` | `dbt compile`, then `pipefault run models/revenue.sql data/orders.csv` |
+
+`data/orders.csv` takes the place of the table called `orders`. If the query also reads `customers`, put a `customers.csv` next to it. After the first run, [the steps above](#4-fix-it-and-run-it-again) are the same.
+
+**pipefault never logs in to Snowflake.** It translates your query and runs it in DuckDB on your computer. That tests the logic of the query, but it is an imitation: we have not compared the results with a real Snowflake account. The report names the functions that we have not tested.
+
+Snowflake and dbt support is new and not in version 0.9.0.
+
+More about [SQL](docs/configuration.md#sql), and about [Snowflake and dbt](docs/snowflake-and-dbt.md), also without a login in a pull request.
+
 ## It didn't work?
 
 | What you see | What to do |
@@ -170,6 +186,7 @@ Or run it on every pull request with the [GitHub Actions guide](docs/github-acti
 | `has more than one function` | Add the name of the one to test after a colon, as in `pipelines/orders.py:revenue` |
 | `has no function ...` | Check the name after the colon. If your file has no functions yet, see [step 2](#2-put-your-steps-in-a-function) |
 | `needs more than one input` | Name a function that takes only the table you want to break. If the others are fixed, wrap it: `def enrich(orders): return join(orders, pd.read_csv("customers.csv"))` |
+| `run dbt compile, and then this again` | pipefault reads the SQL that dbt has finished. Run `dbt compile` in your dbt project first, and again after each change |
 | `BASELINE INVALID` | Your function or a check already fails on clean data. The lines under `clean input` say which |
 | `column '...' is not in the input` | Faults use the column names of your input. Checks use those of your result |
 
@@ -216,6 +233,7 @@ Drift detectors tell you if today's data looks different from data you trust. Th
 - [Drift checks](docs/detectors.md)
 - [GitHub Actions](docs/github-actions.md)
 - [Databricks notebooks](docs/databricks-guide.md)
+- [Snowflake and dbt](docs/snowflake-and-dbt.md)
 - [Changelog](CHANGELOG.md)
 
 Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as [SECURITY.md](SECURITY.md) describes. Licensed under [Apache-2.0](LICENSE).

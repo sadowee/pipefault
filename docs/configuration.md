@@ -110,6 +110,7 @@ Unknown settings, repeated keys and unknown ids are errors. Errors name the exac
 | `input` | required | A `.parquet` or `.csv` file of test data |
 | `engine` | `polars` | The kind of dataframe your function takes and returns: `polars`, [`pandas`](#pandas) or [`spark`](#spark). For a `.sql` file, `duckdb` |
 | `tables` | none | Only for a [`.sql` file](#sql): the files of the other tables that the query reads |
+| `dialect` | `duckdb` | Only for a [`.sql` file](#sql): whose SQL it is, `duckdb` or [`snowflake`](snowflake-and-dbt.md) |
 
 CSV types are inferred from every row, and dates are parsed where possible. The input is never modified. If it changes during a run, the run is an error.
 
@@ -137,8 +138,8 @@ pipeline:
 
 - **Tables under `tables` get no faults.** The input is the one table that is not listed there. To put faults into `customers` instead, run `pipefault run models/revenue.sql data/customers.csv -c customers.yaml`.
 - **Longer names work,** such as `dev.main.orders`. Only the last part has to match the file. If the query reads one table, no name has to match.
-- **The file needs exactly one `SELECT`,** which can start with `WITH`. A dbt model with `{{ ref('orders') }}` in it is a template: use the finished SQL that `dbt compile` puts in `target/compiled`.
-- **It must be SQL that DuckDB knows.** Most common SQL is. A function that only Snowflake, BigQuery or SQL Server has is an error that names it.
+- **The file needs exactly one `SELECT`,** which can start with `WITH`. For a dbt model, run `dbt compile` first: see [Snowflake and dbt](snowflake-and-dbt.md).
+- **It must be SQL that DuckDB knows.** Most common SQL is. A function that only BigQuery or SQL Server has is an error that names it. Snowflake's SQL [can be translated](snowflake-and-dbt.md).
 - **The query sees only these tables.** It cannot read files or use the network.
 - **The same data gives the same result.** The time zone is always UTC, whatever your computer uses, and DuckDB uses one thread, because with more the last digits of a total can change from run to run. `now()` and `random()` still change.
 - **To reject bad input,** call `error('...')` in the query and use [`expect: rejection`](scenarios.md).

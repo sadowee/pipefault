@@ -180,6 +180,12 @@ def run_facts(report: SuiteReport, escape: Escape) -> list[str]:
             for name, table in report.tables.items()
         ),
         f"engine {escape(report.engine)}",
+        *([f"translated from {report.translated_from.title()}"] if report.translated_from else []),
+        *(
+            [f"translation not tested by pipefault: {escape(', '.join(report.untested))}"]
+            if report.untested
+            else []
+        ),
         versions,
     ]
 

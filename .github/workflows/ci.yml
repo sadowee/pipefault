@@ -30,6 +30,7 @@ jobs:
           # The oldest of everything: keep these equal to the lower bounds in pyproject.toml.
           - os: ubuntu-latest
             python-version: "3.11"
+            extras: pandas,sql  # DuckDB 1.2 cannot run translated Snowflake SQL
             pins: numpy==2.0.* polars==1.30.* pydantic==2.10.* pyyaml==6.0.2 scipy==1.13.* rich==13.8.* typer==0.26.* pandas==2.2.* pyarrow==16.1.* duckdb==1.2.*
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,9 +40,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade "pip>=25.1"
-      - run: python -m pip install --editable ".[pandas,sql]" --group dev $PINS
+      - run: python -m pip install --editable ".[$EXTRAS]" --group dev $PINS
         shell: bash
         env:
+          EXTRAS: ${{ matrix.extras || 'pandas,sql,snowflake' }}
           PINS: ${{ matrix.pins }}
       - run: ruff check .
       - run: ruff format --check .
@@ -50,6 +52,14 @@ jobs:
         env:
           PIPEFAULT_REQUIRE_PANDAS: "1"  # without it, their tests skip where pandas is missing
           PIPEFAULT_REQUIRE_SQL: "1"
+          PIPEFAULT_REQUIRE_SNOWFLAKE: ${{ !matrix.extras && '1' || '' }}  # '' counts as false
+      - name: Test the oldest versions for Snowflake
+        if: matrix.extras
+        run: |
+          python -m pip install "duckdb==2.0.0" "sqlglot==30.41.*"
+          pytest tests/unit/test_snowflake.py tests/integration/test_snowflake.py
+        env:
+          PIPEFAULT_REQUIRE_SNOWFLAKE: "1"
 
   spark:
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}

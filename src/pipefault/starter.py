@@ -152,6 +152,8 @@ def suggest(
     faults_text, checks_text = "\n".join(scenarios), "\n".join(checks)
     todo = "Read the lines marked GUESS" if keys else "Read it"
     engine = "" if pipeline.engine == "polars" else f"  engine: {pipeline.engine}\n"
+    if pipeline.dialect != "duckdb":
+        engine += f"  dialect: {pipeline.dialect}\n"
     tables = "".join(
         f"    {_plain(name)}: {_plain(path.as_posix())}\n" for name, path in pipeline.tables.items()
     )

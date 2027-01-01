@@ -29,7 +29,7 @@ from pipefault.assertions.baseline import MatchesBaseline
 from pipefault.config import Config, LoadedConfig, PipelineConfig, is_query
 from pipefault.drift import DriftChecks
 from pipefault.engines import Engine, get_engine
-from pipefault.engines.duckdb import Query, load_query
+from pipefault.engines.duckdb import NOT_DUCKDB, Query, load_query
 from pipefault.errors import BadReturnError, ConfigError, EngineError, PipelineError
 from pipefault.loading import file_sha256, import_path, load_callable, load_frame, shown_path
 from pipefault.models import (
@@ -99,7 +99,8 @@ def run_suite(
     # failed import.
     with import_path(base_dir), closing(get_engine(config.pipeline.engine)) as engine:
         transform = _transform(config.pipeline, base_dir)
-        joined = transform.tables if isinstance(transform, Query) else {}
+        query = transform if isinstance(transform, Query) else None
+        joined = query.tables if query else {}
         table_infos = {
             name: _input_info(base_dir / path, base_dir, joined[name])
             for name, path in config.pipeline.tables.items()
@@ -109,6 +110,7 @@ def run_suite(
         pipeline = _Pipeline(transform, engine, base_dir, include_error_messages)
         baseline, clean_output = _run_baseline(pipeline, config.assertions, frame, wrong_rows)
         drift_checks = drift.on_clean_input() if drift else []
+        translated_from = query.dialect if query and query.dialect != "duckdb" else None
 
         def observe(faulted: pl.DataFrame) -> list[DriftObservation]:
             return drift.on_faulted_input(faulted, drift_checks) if drift else []
@@ -137,10 +139,12 @@ def run_suite(
             baseline, clean_output is not None, scenarios, [c.status for c in drift_checks], error
         ),
         seed=config.run.seed,
-        callable=transform.file if isinstance(transform, Query) else config.pipeline.callable,
+        callable=query.file if query else config.pipeline.callable,
         engine=config.pipeline.engine,
         input=input_info,
         tables=table_infos,
+        translated_from=translated_from,
+        untested=list(query.untested) if query else [],
         versions={
             "pipefault": __version__,
             "python": platform.python_version(),
@@ -148,6 +152,7 @@ def run_suite(
             "polars": pl.__version__,
         }
         | ({"scipy": version("scipy")} if drift else {})
+        | ({"sqlglot": version("sqlglot")} if translated_from else {})
         | engine.versions,
         baseline=baseline,
         scenarios=scenarios,
@@ -230,7 +235,9 @@ def _clean_output(pipeline: _Pipeline, frame: pl.DataFrame, when: str) -> pl.Dat
         hint = f". It gets one {pipeline.engine.name} dataframe, not a file, and must return one"
         if pipeline.engine.name == "duckdb":
             hint = f": {failure.message}" if failure.message else ""
-            hint += ". The query must be in DuckDB's SQL"
+            snowflake = getattr(pipeline.transform, "dialect", None) == "snowflake"
+            ran_as = "DuckDB ran the query, translated from Snowflake's SQL"
+            hint += f". {ran_as if snowflake else NOT_DUCKDB}"
         raise PipelineError(
             f"the transformation fails {when}: {failure.exception_type}{where}"
             f"{'' if engine else hint}",

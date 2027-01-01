@@ -16,13 +16,17 @@ from typing import Any
 
 import polars as pl
 
-from pipefault.config import PipelineConfig
+from pipefault.config import DialectName, PipelineConfig
+from pipefault.dbt import find_model, is_template
 from pipefault.engines.polars import PolarsEngine
+from pipefault.engines.snowflake import HELPERS, translate
 from pipefault.errors import BadReturnError, ConfigError
 from pipefault.loading import load_frame, shown_path
 
 _QUERY = "pipeline.callable"
 _TABLES = "pipeline.tables"
+_TEMPLATE = "it is a template. Use the SQL that dbt makes of it, in target/compiled"
+NOT_DUCKDB = "The query must be in DuckDB's SQL. For Snowflake's SQL, set the dialect to snowflake"
 Name = tuple[str, ...]
 """A table's name in parts, as in ``("dev", "main", "orders")``."""
 
@@ -38,7 +42,8 @@ class DuckDBEngine(PolarsEngine):
             import pyarrow
         except ImportError as error:
             raise ConfigError(
-                'needs DuckDB and PyArrow; install them with pip install "pipefault[sql]"',
+                'needs DuckDB and PyArrow; install them with pip install "pipefault[sql]", or '
+                '"pipefault[snowflake]" for Snowflake\'s SQL',
                 "pipeline.engine",
             ) from error
         self.versions = {"duckdb": str(duckdb.__version__), "pyarrow": str(pyarrow.__version__)}
@@ -123,13 +128,17 @@ def _survives(frame: pl.DataFrame) -> bool:
 
 
 @contextmanager
-def _database(tables: dict[Name, Any]) -> Iterator[Any]:
+def _database(tables: dict[Name, Any], dialect: DialectName = "duckdb") -> Iterator[Any]:
     """A new database in memory that holds only ``tables`` and can reach nothing else."""
     import duckdb
 
     # In several threads, DuckDB adds up fractions in another order each time, so totals differ.
     database = duckdb.connect(config={"threads": 1})
     try:
+        if dialect == "snowflake":
+            database.execute("set ieee_floating_point_ops = false")  # 1/0 is an error
+            for helper in HELPERS:
+                database.execute(helper)
         _fill(database, tables)
         yield database
     except RuntimeError as error:
@@ -174,17 +183,20 @@ class Query:
     tables: dict[str, pl.DataFrame]
     """The other tables, by the names in the config."""
     names: dict[str, Name]
+    dialect: DialectName = "duckdb"
+    untested: tuple[str, ...] = ()
+    """Parts of a translated query that pipefault's tests do not cover."""
 
     def __call__(self, table: Any) -> Any:
         others = {self.names[name]: frame.to_arrow() for name, frame in self.tables.items()}
-        with _database({self.input: table} | others) as database:
+        with _database({self.input: table} | others, self.dialect) as database:
             return database.sql(self.sql).to_arrow_table()
 
 
 def load_query(pipeline: PipelineConfig, base_dir: Path) -> Query:
     """Read the query and the tables that the config names."""
-    file, sql = _read(pipeline, base_dir)
-    names = table_names(sql, file)
+    file, sql, untested = _read(pipeline, base_dir)
+    names = table_names(sql, file, pipeline.dialect)
     by_name = {_key(name): name for name in names}
     given = {}
     for name, path in pipeline.tables.items():
@@ -207,14 +219,20 @@ def load_query(pipeline: PipelineConfig, base_dir: Path) -> Query:
             _TABLES,
         )
     return Query(
-        file, sql, names[left[0]], given, {name: names[by_name[_key(name)]] for name in given}
+        file,
+        sql,
+        names[left[0]],
+        given,
+        {name: names[by_name[_key(name)]] for name in given},
+        pipeline.dialect,
+        untested,
     )
 
 
 def find_tables(pipeline: PipelineConfig, base_dir: Path) -> dict[str, Path]:
     """The files of the tables that the query joins, looked for next to the input."""
-    file, sql = _read(pipeline, base_dir)
-    names = table_names(sql, file)
+    file, sql, _ = _read(pipeline, base_dir)
+    names = table_names(sql, file, pipeline.dialect)
     data = pipeline.input
     if not names:
         raise ConfigError(f"{file} reads no table, so there is nothing to put faults into")
@@ -257,18 +275,33 @@ def _and(names: Any) -> str:
     return " and ".join(sorted(names))
 
 
-def _read(pipeline: PipelineConfig, base_dir: Path) -> tuple[str, str]:
+def _read(pipeline: PipelineConfig, base_dir: Path) -> tuple[str, str, tuple[str, ...]]:
+    """The file's name, its query in DuckDB's SQL, and what the translation has not tested."""
     path = base_dir / pipeline.callable
     shown = shown_path(path, base_dir)
     if not path.is_file():
         raise ConfigError(f"{shown} does not exist", _QUERY)
     try:
-        return shown, path.read_text(encoding="utf-8-sig")
+        sql = path.read_text(encoding="utf-8-sig")
     except (OSError, ValueError) as error:
         raise ConfigError(f"cannot read {shown} ({type(error).__name__})", _QUERY) from error
+    model = find_model(path)
+    if model:
+        sql = model.sql
+        if model.dialect != pipeline.dialect:
+            raise ConfigError(
+                f"the dbt project is for {model.dialect}, so this has to be {model.dialect}",
+                "pipeline.dialect",
+            )
+    if pipeline.dialect == "snowflake":
+        if not model and is_template(sql):
+            raise ConfigError(f"cannot use {shown}: {_TEMPLATE}", _QUERY)
+        translation = translate(sql, shown)
+        return shown, translation.sql, translation.untested
+    return shown, sql, ()
 
 
-def table_names(sql: str, file: str) -> dict[str, Name]:
+def table_names(sql: str, file: str, dialect: DialectName = "duckdb") -> dict[str, Name]:
     """The tables that a query reads, as it writes them. This does not run it."""
     import duckdb
 
@@ -277,12 +310,14 @@ def table_names(sql: str, file: str) -> dict[str, Name]:
     tree = json.loads(row[0]) if row else {}
     if tree.get("error"):
         reason = tree.get("error_message")
-        if "{{" in sql or "{%" in sql:
-            reason = "it is a template. Use the SQL that dbt makes of it, in target/compiled"
+        if dialect == "snowflake":
+            reason = f"DuckDB cannot read its translation from Snowflake's SQL. {reason}"
+        elif is_template(sql):
+            reason = _TEMPLATE
         elif str(tree.get("position", "")).isdigit():
             # DuckDB counts bytes.
             line = sql.encode()[: int(tree["position"])].count(b"\n") + 1
-            reason = f"{reason} in line {line}. The query must be in DuckDB's SQL"
+            reason = f"{reason} in line {line}. {NOT_DUCKDB}"
         raise ConfigError(f"cannot use {file}: {reason}", _QUERY)
     count = len(tree.get("statements", []))
     if count != 1:

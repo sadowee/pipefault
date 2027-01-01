@@ -19,12 +19,14 @@ from rich.text import Text
 from pipefault import __version__
 from pipefault.config import (
     HOW_TO_START,
+    DialectName,
     EngineName,
     PipelineConfig,
     is_query,
     load_config,
     parse_config,
 )
+from pipefault.dbt import find_model
 from pipefault.demo import write_demo
 from pipefault.engines import get_engine
 from pipefault.engines.duckdb import find_tables
@@ -85,6 +87,14 @@ _Data = Annotated[
     Path | None,
     typer.Argument(help="A Parquet or CSV file of test data for it.", show_default=False),
 ]
+_Dialect = Annotated[
+    DialectName | None,
+    typer.Option(
+        help="Whose SQL a .sql file is in, the first time. Found out in a dbt project, and "
+        "otherwise duckdb.",
+        show_default=False,
+    ),
+]
 
 
 @app.command()
@@ -94,6 +104,7 @@ def run(
     config: Annotated[
         Path, typer.Option("--config", "-c", help="The suite to run.", show_default=True)
     ] = Path("pipefault.yaml"),
+    dialect: _Dialect = None,
     include_error_messages: Annotated[
         bool,
         typer.Option(
@@ -125,8 +136,8 @@ def run(
     if interactive and not _has_terminal():
         _show_error("-i needs a terminal, for the screen and the keys. Nothing was run.")
         raise typer.Exit(EXIT_CONFIG_ERROR)
-    if function is not None or data is not None:
-        _start(function, data, config)
+    if function is not None or data is not None or dialect is not None:
+        _start(function, data, config, dialect)
     wrong_rows: Collected | None = {} if interactive else None
     report = _run_and_report(
         config, include_error_messages=include_error_messages, summary=True, wrong_rows=wrong_rows
@@ -150,6 +161,7 @@ def init(
         EngineName | None,
         typer.Option(help="The kind of dataframe your function takes. Found out if not given."),
     ] = None,
+    dialect: _Dialect = None,
 ) -> None:
     """Create a config. Never overwrites a file.
 
@@ -160,7 +172,7 @@ def init(
     on this data, 4 an error in pipefault or its environment.
     """
     command = f"pipefault run{'' if config == Path('pipefault.yaml') else f' -c {_quoted(config)}'}"
-    if function is None and data is None and engine is None:
+    if function is None and data is None and engine is None and dialect is None:
         _create(config, STARTER_CONFIG)
         _say(
             "\n It expects a function pipelines.orders:transform and test data in "
@@ -172,21 +184,24 @@ def init(
         _show_error("give both a function and a data file, or neither for an example")
         raise typer.Exit(EXIT_CONFIG_ERROR)
 
-    suggestion = _create_for(function, data, engine, config)
+    suggestion = _create_for(function, data, engine, config, dialect)
     todo = "Read the lines marked GUESS" if suggestion.keys else "Read the file"
     _say(f" {todo}, then run:\n\n   {command}")
 
 
-def _start(function: str | None, data: Path | None, config: Path) -> None:
+def _start(
+    function: str | None, data: Path | None, config: Path, dialect: DialectName | None
+) -> None:
     """Create the config for a function and its data, unless it is there already."""
     if function is None or data is None:
         _show_error(
             f"give both a function's file and a data file, as in {HOW_TO_START}, or neither. "
             "Another config goes after -c"
+            + (", and --dialect goes with a .sql file" if dialect else "")
         )
         raise typer.Exit(EXIT_CONFIG_ERROR)
     if not config.exists():
-        if _create_for(function, data, None, config).keys:
+        if _create_for(function, data, None, config, dialect).keys:
             _say(" If that is wrong, change the lines marked GUESS.")
         _say()
         return
@@ -198,12 +213,15 @@ def _start(function: str | None, data: Path | None, config: Path) -> None:
     if function.endswith(".py"):  # the config knows which function, however many there are now
         function += f":{there.callable.partition(':')[2]}"
     try:
-        asked = _pipeline(function, data, None, base_dir)
+        asked = _pipeline(function, data, None, base_dir, dialect)
     except ConfigError as error:
         _show_error(error.message)
         raise typer.Exit(EXIT_CONFIG_ERROR) from error
     its_data = base_dir / there.input
     same_data = os.path.realpath(base_dir / asked.input) == os.path.realpath(its_data)
+    if dialect and dialect != there.dialect:
+        _show_error(f"{config} says dialect: {there.dialect}, so nothing was run. Change it there")
+        raise typer.Exit(EXIT_CONFIG_ERROR)
     if asked.callable != there.callable or not same_data:
         _show_error(
             f"{config} is for {there.callable} on {shown_path(its_data, base_dir)}, so nothing "
@@ -212,14 +230,20 @@ def _start(function: str | None, data: Path | None, config: Path) -> None:
         raise typer.Exit(EXIT_CONFIG_ERROR)
 
 
-def _create_for(function: str, data: Path, engine: EngineName | None, config: Path) -> Suggestion:
+def _create_for(
+    function: str,
+    data: Path,
+    engine: EngineName | None,
+    config: Path,
+    dialect: DialectName | None,
+) -> Suggestion:
     """Create the config that fits a function and its data, and say what was guessed."""
     # Before the function runs, which can take a while.
     _refuse_existing(config)
     if not config.parent.is_dir():
         _show_error(f"Could not write {config}: its folder does not exist")
         raise typer.Exit(EXIT_CODES[SuiteStatus.ERROR])
-    suggestion = _suggest(function, data, engine, config)
+    suggestion = _suggest(function, data, engine, config, dialect)
     _create(config, suggestion.text)
     _say()
     if suggestion.keys:
@@ -231,7 +255,11 @@ def _create_for(function: str, data: Path, engine: EngineName | None, config: Pa
 
 
 def _pipeline(
-    function: str, data: Path, engine: EngineName | None, base_dir: Path
+    function: str,
+    data: Path,
+    engine: EngineName | None,
+    base_dir: Path,
+    dialect: DialectName | None,
 ) -> PipelineConfig:
     data = data.parent.resolve() / data.name  # a link to the data keeps its own name
     # Windows has no relative path from one drive to another.
@@ -254,21 +282,30 @@ def _pipeline(
     try:
         return PipelineConfig.model_validate(
             {"callable": function, "engine": engine or "polars", "input": data}
+            | ({"dialect": dialect} if dialect else {})
         )
     except ValidationError as error:
         why = error.errors()[0]["msg"].removeprefix("Value error, ")
-        if engine == "duckdb" or is_query(function):
+        if engine == "duckdb" or dialect or is_query(function):
             raise ConfigError(why) from None
         raise ConfigError(f"'{function}' does not name a function: {why}") from None
 
 
-def _suggest(function: str, data: Path, engine: EngineName | None, config: Path) -> Suggestion:
+def _suggest(
+    function: str,
+    data: Path,
+    engine: EngineName | None,
+    config: Path,
+    dialect: DialectName | None,
+) -> Suggestion:
     """Run the function on the data, or exit with 2, 3 or 4."""
     base_dir = config.resolve().parent
     try:
-        pipeline = _pipeline(function, data, engine, base_dir)
+        pipeline = _pipeline(function, data, engine, base_dir, dialect)
         if is_query(pipeline.callable):
             get_engine(pipeline.engine)  # says how to install it if it is missing
+            if dialect is None and (model := find_model(base_dir / pipeline.callable)):
+                pipeline = pipeline.model_copy(update={"dialect": model.dialect})
             pipeline = pipeline.model_copy(update={"tables": find_tables(pipeline, base_dir)})
         pipeline, source, first, second = run_clean_twice(
             pipeline, base_dir, guess_engine=engine is None

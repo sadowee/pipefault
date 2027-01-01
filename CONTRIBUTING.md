@@ -23,6 +23,12 @@ On Windows, use `python` instead of `python3`, and activate with `.venv\Scripts\
 
 The Spark tests need the extra and Java 17, 21 or 25. Without them they are skipped, with the reason.
 
+What Snowflake returns for an expression is listed in `tests/unit/snowflake_cases.py`. To compare the list with Snowflake itself, paste the output of this into a worksheet of your own trial account. It needs no data, and lists the expressions that Snowflake disagrees with:
+
+```bash
+.venv/bin/python -m tests.unit.snowflake_cases
+```
+
 ```bash
 pip install -e ".[spark]" --group dev
 pytest -m spark -rs
