@@ -168,7 +168,7 @@ Here you need no Python function. Name the query, and a file with test data for 
 | A Snowflake query | `"pipefault[snowflake]"` | `pipefault run revenue.sql data/orders.csv --dialect snowflake` |
 | A dbt model on Snowflake or DuckDB | `"pipefault[snowflake]"` | `dbt compile`, then `pipefault run models/revenue.sql data/orders.csv` |
 
-`data/orders.csv` takes the place of the table called `orders`. If the query also reads `customers`, put a `customers.csv` next to it. After the first run, [the steps above](#4-fix-it-and-run-it-again) are the same.
+`data/orders.csv` takes the place of the table called `orders`. If the query also reads `customers`, put a `customers.csv` next to it. If your dbt model reads other models, [save those as files first](docs/snowflake-and-dbt.md#when-a-model-reads-other-models). After the first run, [the steps above](#4-fix-it-and-run-it-again) are the same.
 
 **pipefault never logs in to Snowflake.** It translates your query and runs it in DuckDB on your computer. That tests the logic of the query, but it is an imitation: we have not compared the results with a real Snowflake account. The report names the functions that we have not tested.
 
